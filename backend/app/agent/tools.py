@@ -48,22 +48,30 @@ async def search_catalog(
             # or just rely on search_text.
             pass
             
-    # For Slice 1, just returning up to 5 items that loosely match the semantic_query
+    # Semantic query: OR-join all meaningful words (len > 2, not pure digits).
+    # This mirrors the lexical retrieval strategy in services/retrieval.py so a
+    # query like "nature culture adventure" matches items for any of those interests,
+    # not just the longest word.
     if semantic_query:
-        # Try a more forgiving text search
-        words = semantic_query.split()
-        if words:
-            # We'll just search by the longest word to avoid matching "ka" or "the"
-            longest_word = max(words, key=len)
-            if len(longest_word) > 3:
-                from sqlalchemy import or_
-                stmt = stmt.where(
-                    or_(
-                        CatalogItem.name.ilike(f"%{longest_word}%"),
-                        CatalogItem.description.ilike(f"%{longest_word}%")
-                    )
-                )
-        
+        from sqlalchemy import or_
+        words = [
+            w for w in semantic_query.lower().split()
+            if len(w) > 2 and not w.isdigit()
+        ]
+        # Deduplicate while preserving order
+        seen: set[str] = set()
+        unique_words: list[str] = []
+        for w in words:
+            if w not in seen:
+                seen.add(w)
+                unique_words.append(w)
+        if unique_words:
+            conditions = []
+            for word in unique_words[:8]:  # cap to avoid runaway OR chains
+                conditions.append(CatalogItem.name.ilike(f"%{word}%"))
+                conditions.append(CatalogItem.description.ilike(f"%{word}%"))
+            stmt = stmt.where(or_(*conditions))
+
     stmt = stmt.limit(5)
     
     results = (await session.execute(stmt)).scalars().all()

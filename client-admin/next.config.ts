@@ -8,7 +8,7 @@ import type { NextConfig } from "next";
  * additionally checks the `Origin` header against the tenant's allowlist, which means
  * a proxied request carries no Origin and is treated as a non-browser client.
  */
-const backendUrl = process.env.BACKEND_URL ?? "http://127.0.0.1:8079";
+const backendUrl = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
 
 const nextConfig: NextConfig = {
   async rewrites() {

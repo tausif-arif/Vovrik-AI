@@ -41,6 +41,7 @@ from app.services.api_keys import build_api_key
 # ---------------------------------------------------------------------------
 NAMSAI_SETTINGS = {
     "persona_name": "Namsai Guide",
+    "business_name": "Explore Namsai",
     "greeting": (
         "Namaste! I'm your Namsai travel guide \u2014 your local host for exploring "
         "the Golden Pagoda, Sangken Festival, lush river valleys, and everything "
@@ -91,7 +92,119 @@ NAMSAI_SETTINGS = {
         "stays, places, festivals, food and activities here. "
         "For anything else, I'd suggest reaching out to our team directly."
     ),
+    # ── Task flow overrides for the Namsai tourism vertical ────────────────
+    # These override specific fields in the pack-level task definitions.
+    # Only keys listed here replace the pack defaults; everything else inherits.
+    "task_flows": {
+        "plan_visit": {
+            # Namsai-specific interest chip options
+            "slots": {
+                "interests": {
+                    "chip_options": [
+                        "Nature & wildlife",
+                        "Culture & heritage",
+                        "Adventure & trekking",
+                        "Sangken festival",
+                        "Golden Pagoda & spirituality",
+                        "Food & local cuisine",
+                        "Photography",
+                        "Birdwatching",
+                        "Relax & unwind",
+                    ]
+                }
+            },
+            # Additional trigger phrases for this tenant
+            "trigger_chips": [
+                "plan", "Plan my visit", "plan my trip", "plan visit",
+                "visit plan", "itinerary", "what to do", "kya kare",
+            ],
+        },
+        "find_stay": {
+            "trigger_chips": [
+                "stay", "Find a place to stay", "accommodation", "hotel",
+                "homestay", "kahan thahre", "where to stay",
+            ],
+            "slots": {
+                "vibe": {
+                    "chip_options": [
+                        "Near Golden Pagoda",
+                        "Riverside",
+                        "Pure vegetarian",
+                        "Eco / nature",
+                        "Senior-friendly",
+                        "Budget",
+                        "Boutique",
+                    ]
+                }
+            },
+        },
+    },
+    
+    # ── Home Screen Config ────────────────────────────────────────────────
+    "home_blocks": [
+        {
+            "type": "hero",
+            "id": "hero_1",
+            "order": 0,
+            "tagline": "Your local guide to Namsai"
+        },
+        {
+            "type": "ask_anything",
+            "id": "ask_1",
+            "order": 1,
+            "placeholder": "Ask about stays, festivals, treks..."
+        },
+        {
+            "type": "announcement",
+            "id": "announce_sangken",
+            "order": 2,
+            "title": "Sangken Festival 2026",
+            "body": "Join us for the Tai New Year water festival!",
+            "url": "https://example.com/sangken",
+            "schedule": {
+                "end": "2026-05-01T00:00:00Z"
+            }
+        },
+        {
+            "type": "quick_actions",
+            "id": "quick_1",
+            "order": 3,
+            "actions": [
+                {"id": "plan_visit", "label": "Plan my visit", "kind": "suggestion"},
+                {"id": "find_stay", "label": "Find a stay", "kind": "suggestion"}
+            ]
+        },
+        {
+            "type": "featured_items",
+            "id": "featured_places",
+            "order": 4,
+            "entity_type": "place",
+            "limit": 3,
+            "sort": "random"
+        },
+        {
+            "type": "contact_actions",
+            "id": "contact_1",
+            "order": 5,
+            "actions": [
+                {
+                    "id": "wa",
+                    "kind": "whatsapp",
+                    "label": "WhatsApp Us",
+                    "value": "+919876543210",
+                    "message_template": "Hi Namsai Guide, I need help planning my trip."
+                },
+                {
+                    "id": "call",
+                    "kind": "phone",
+                    "label": "Call Us",
+                    "value": "+919876543210"
+                }
+            ]
+        }
+    ]
 }
+
 
 # ---------------------------------------------------------------------------
 # Catalog items  (~30 items)

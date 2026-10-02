@@ -3,10 +3,12 @@ class SmartAgentWidget extends HTMLElement {
         super();
         this.attachShadow({ mode: 'open' });
         this.isOpen = false;
+        this.activeTab = 'home'; // 'home', 'chat', 'explore'
         this.messages = [];
         this.sessionToken = null;
-        
-        // Config from script tag or element attributes
+        this.homeBlocks = [];
+        this.config = null;
+        this.hasUnread = false;
         this.tenantKey = this.getAttribute('data-tenant') || 'wk_test';
         this.apiBase = this.getAttribute('data-api') || 'http://localhost:8000';
     }
@@ -19,20 +21,22 @@ class SmartAgentWidget extends HTMLElement {
 
     async initSession() {
         try {
-            const res = await fetch(`${this.apiBase}/v1/session`, {
+            const res = await fetch(`${this.apiBase}/v1/widget/session`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-Widget-Public-Key': this.tenantKey
                 },
-                body: JSON.stringify({ url: window.location.href, title: document.title })
+                body: JSON.stringify({ visitor: { referrer: window.location.href } })
             });
             if (res.ok) {
                 const data = await res.json();
                 this.sessionToken = data.session_token;
-                
                 this.config = data.widget;
                 
+                // Fetch home blocks
+                await this.fetchHomeBlocks();
+
                 // Fetch teaser
                 const teaserRes = await fetch(`${this.apiBase}/v1/teaser`, {
                     method: 'POST',
@@ -47,10 +51,8 @@ class SmartAgentWidget extends HTMLElement {
                 if (teaserRes.ok) {
                     const teaserData = await teaserRes.json();
                     this.addMessage({ role: 'assistant', content: teaserData.text });
-                }
-                
-                if (this.config && this.config.chips && this.config.chips.length > 0) {
-                    this.addChips(this.config.chips);
+                    this.hasUnread = true;
+                    this.updateTabBar();
                 }
             } else {
                 console.error("Failed to initialize session");
@@ -60,18 +62,56 @@ class SmartAgentWidget extends HTMLElement {
         }
     }
 
+    async fetchHomeBlocks() {
+        const cached = localStorage.getItem(`sa_home_${this.tenantKey}`);
+        if (cached) {
+            try {
+                this.homeBlocks = JSON.parse(cached).blocks;
+                this.renderHomeBlocks();
+            } catch (e) { }
+        }
+
+        try {
+            const url = new URL(`${this.apiBase}/v1/widget/home`);
+            url.searchParams.append('page_url', window.location.href);
+            
+            const res = await fetch(url.toString(), {
+                headers: {
+                    'X-Widget-Public-Key': this.tenantKey,
+                    'Authorization': `Bearer ${this.sessionToken}`
+                }
+            });
+            if (res.ok) {
+                const data = await res.json();
+                this.homeBlocks = data.blocks;
+                localStorage.setItem(`sa_home_${this.tenantKey}`, JSON.stringify(data));
+                this.renderHomeBlocks();
+            }
+        } catch (e) {
+            console.error("Failed fetching home blocks", e);
+        }
+    }
+
     render() {
         this.shadowRoot.innerHTML = `
             <style>
                 :host {
-                    --primary: #2563eb;
-                    --bg: #ffffff;
+                    --primary: #C9504A; /* default, overriden by config later */
+                    --primary-fade: linear-gradient(180deg, var(--primary) 0%, #ffffff 100%);
+                    --bg: #FCEDE2;
                     --text: #1f2937;
-                    --radius: 12px;
-                    --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
+                    --radius: 16px;
+                    --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15);
                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
                 }
-                
+
+                @media (prefers-reduced-motion: reduce) {
+                    * {
+                        transition: none !important;
+                        animation: none !important;
+                    }
+                }
+
                 .widget-container {
                     position: fixed;
                     bottom: 20px;
@@ -107,12 +147,12 @@ class SmartAgentWidget extends HTMLElement {
                     fill: currentColor;
                 }
 
-                .chat-window {
+                .panel {
                     display: none;
                     width: 380px;
-                    height: 600px;
+                    height: 640px;
                     max-height: calc(100vh - 100px);
-                    background: var(--bg);
+                    background: white;
                     border-radius: var(--radius);
                     box-shadow: var(--shadow);
                     margin-bottom: 20px;
@@ -121,10 +161,11 @@ class SmartAgentWidget extends HTMLElement {
                     border: 1px solid #e5e7eb;
                 }
 
-                .chat-window.open {
+                .panel.open {
                     display: flex;
                 }
 
+                /* Header Area */
                 .header {
                     background: var(--primary);
                     color: white;
@@ -132,11 +173,17 @@ class SmartAgentWidget extends HTMLElement {
                     display: flex;
                     justify-content: space-between;
                     align-items: center;
+                    border-top-left-radius: var(--radius);
+                    border-top-right-radius: var(--radius);
                 }
                 
                 .header-title {
                     font-weight: 600;
                     font-size: 16px;
+                }
+                .header-subtitle {
+                    font-size: 12px;
+                    opacity: 0.9;
                 }
 
                 .close-btn {
@@ -144,10 +191,193 @@ class SmartAgentWidget extends HTMLElement {
                     border: none;
                     color: white;
                     cursor: pointer;
-                    font-size: 20px;
+                    font-size: 24px;
                     padding: 0;
                 }
 
+                /* Tab Bar */
+                .tab-bar {
+                    display: flex;
+                    border-top: 1px solid #e5e7eb;
+                    background: white;
+                }
+                .tab-btn {
+                    flex: 1;
+                    padding: 12px 0;
+                    background: transparent;
+                    border: none;
+                    border-top: 2px solid transparent;
+                    font-size: 14px;
+                    font-weight: 500;
+                    color: #6b7280;
+                    cursor: pointer;
+                    position: relative;
+                }
+                .tab-btn.active {
+                    color: var(--primary);
+                    border-top-color: var(--primary);
+                }
+                .unread-badge {
+                    display: none;
+                    position: absolute;
+                    top: 8px;
+                    right: 50%;
+                    margin-right: -25px;
+                    width: 8px;
+                    height: 8px;
+                    background: red;
+                    border-radius: 50%;
+                }
+                .unread-badge.show {
+                    display: block;
+                }
+
+                /* Views */
+                .view {
+                    display: none;
+                    flex: 1;
+                    overflow-y: auto;
+                    background: #f9fafb;
+                    flex-direction: column;
+                }
+                .view.active {
+                    display: flex;
+                }
+
+                /* Home View */
+                .home-view {
+                    position: relative;
+                    background: white;
+                }
+                .home-gradient {
+                    position: absolute;
+                    top: 0;
+                    left: 0;
+                    right: 0;
+                    height: 200px;
+                    background: var(--primary-fade);
+                    opacity: 0.15;
+                    z-index: 0;
+                }
+                .blocks-container {
+                    padding: 16px;
+                    z-index: 1;
+                    position: relative;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 16px;
+                }
+
+                /* Blocks */
+                .block {
+                    background: white;
+                    border-radius: 12px;
+                    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.05);
+                    padding: 16px;
+                    border: 1px solid #f3f4f6;
+                }
+                .block-hero {
+                    display: flex;
+                    align-items: center;
+                    gap: 16px;
+                    background: transparent;
+                    box-shadow: none;
+                    border: none;
+                }
+                .hero-avatar {
+                    width: 48px;
+                    height: 48px;
+                    border-radius: 50%;
+                    background: var(--primary);
+                    color: white;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 20px;
+                    font-weight: bold;
+                }
+                .block-announcement h4 {
+                    margin: 0 0 8px 0;
+                    color: var(--primary);
+                }
+                .block-announcement p {
+                    margin: 0;
+                    font-size: 14px;
+                }
+                .quick-actions-grid {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 8px;
+                }
+                .quick-action-btn {
+                    background: #f3f4f6;
+                    border: 1px solid #e5e7eb;
+                    border-radius: 20px;
+                    padding: 8px 12px;
+                    font-size: 13px;
+                    cursor: pointer;
+                    color: var(--text);
+                }
+                .quick-action-btn:hover {
+                    border-color: var(--primary);
+                    color: var(--primary);
+                }
+                
+                .ask-anything-block input {
+                    width: 100%;
+                    box-sizing: border-box;
+                    padding: 12px;
+                    border: 1px solid #d1d5db;
+                    border-radius: 8px;
+                    font-size: 14px;
+                    outline: none;
+                }
+                .ask-anything-block input:focus {
+                    border-color: var(--primary);
+                }
+                
+                .contact-actions-list {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 8px;
+                }
+                .contact-btn {
+                    padding: 12px;
+                    border: 1px solid #e5e7eb;
+                    border-radius: 8px;
+                    background: white;
+                    cursor: pointer;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 8px;
+                    color: var(--text);
+                    font-weight: 500;
+                    text-decoration: none;
+                }
+                .contact-btn:hover {
+                    background: #f9fafb;
+                }
+
+                .featured-cards {
+                    display: flex;
+                    overflow-x: auto;
+                    gap: 12px;
+                    padding-bottom: 8px;
+                }
+                .featured-card {
+                    min-width: 160px;
+                    border: 1px solid #e5e7eb;
+                    border-radius: 8px;
+                    padding: 12px;
+                }
+                .featured-card h5 { margin: 0 0 4px 0; }
+                .featured-card p { margin: 0; font-size: 12px; color: #6b7280; }
+
+                /* Chat View */
+                .chat-view {
+                    background: var(--bg);
+                }
                 .messages {
                     flex: 1;
                     padding: 16px;
@@ -155,9 +385,7 @@ class SmartAgentWidget extends HTMLElement {
                     display: flex;
                     flex-direction: column;
                     gap: 12px;
-                    background: #f9fafb;
                 }
-
                 .message {
                     max-width: 85%;
                     padding: 10px 14px;
@@ -165,14 +393,12 @@ class SmartAgentWidget extends HTMLElement {
                     font-size: 14px;
                     line-height: 1.4;
                 }
-
                 .message.user {
                     align-self: flex-end;
                     background: var(--primary);
                     color: white;
                     border-bottom-right-radius: 4px;
                 }
-
                 .message.assistant {
                     align-self: flex-start;
                     background: white;
@@ -180,55 +406,53 @@ class SmartAgentWidget extends HTMLElement {
                     border: 1px solid #e5e7eb;
                     border-bottom-left-radius: 4px;
                 }
-                
-                .cards {
+                .input-area {
+                    padding: 16px;
+                    background: white;
+                    border-top: 1px solid #e5e7eb;
                     display: flex;
-                    overflow-x: auto;
-                    gap: 10px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
-                    width: 100%;
+                    gap: 8px;
+                }
+                .input-area input {
+                    flex: 1;
+                    padding: 10px 14px;
+                    border: 1px solid #d1d5db;
+                    border-radius: 20px;
+                    outline: none;
+                    font-size: 14px;
+                }
+                .input-area button {
+                    background: var(--primary);
+                    color: white;
+                    border: none;
+                    border-radius: 50%;
+                    width: 40px;
+                    height: 40px;
+                    cursor: pointer;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                }
+                .input-area button:disabled {
+                    opacity: 0.5;
+                    cursor: not-allowed;
                 }
                 
-                .card {
-                    min-width: 200px;
+                /* Chat Rich Blocks */
+                .rich-cards {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 10px;
+                    margin-top: 8px;
+                }
+                .rich-card {
                     background: white;
                     border: 1px solid #e5e7eb;
                     border-radius: 8px;
                     padding: 12px;
-                    flex-shrink: 0;
                 }
-                .card-img {
-                    width: 100%;
-                    height: 100px;
-                    border-radius: 4px;
-                    object-fit: cover;
-                    background: linear-gradient(135deg, var(--primary) 0%, #f3f4f6 100%);
-                    margin-bottom: 8px;
-                }
-                .card h4 { margin: 0 0 4px 0; font-size: 14px; color: var(--primary); }
-                .card p { margin: 0 0 8px 0; font-size: 12px; color: #4b5563; }
-                .card-actions {
-                    display: flex;
-                    gap: 8px;
-                    margin-top: 8px;
-                }
-                .card-btn {
-                    padding: 6px 12px;
-                    font-size: 12px;
-                    border-radius: 4px;
-                    border: 1px solid var(--primary);
-                    background: transparent;
-                    color: var(--primary);
-                    cursor: pointer;
-                    flex: 1;
-                    text-align: center;
-                }
-                .card-btn.primary {
-                    background: var(--primary);
-                    color: white;
-                }
-                
+                .rich-card h4 { margin: 0 0 4px 0; font-size: 14px; color: var(--primary); }
+                .rich-card p { margin: 0; font-size: 13px; color: #4b5563; }
                 .chips {
                     display: flex;
                     flex-wrap: wrap;
@@ -244,152 +468,267 @@ class SmartAgentWidget extends HTMLElement {
                     color: var(--primary);
                     font-size: 13px;
                     cursor: pointer;
-                    transition: all 0.2s;
-                }
-                .chip:hover {
-                    background: var(--primary);
-                    color: white;
                 }
                 .chip.used {
                     opacity: 0.5;
-                    cursor: default;
                     pointer-events: none;
                 }
-
-                .input-area {
-                    padding: 16px;
-                    background: white;
-                    border-top: 1px solid #e5e7eb;
-                    display: flex;
-                    gap: 8px;
-                }
-
-                .input-area input {
-                    flex: 1;
-                    padding: 10px 14px;
-                    border: 1px solid #d1d5db;
-                    border-radius: 20px;
-                    outline: none;
-                    font-size: 14px;
-                }
-
-                .input-area button {
-                    background: var(--primary);
-                    color: white;
-                    border: none;
-                    border-radius: 50%;
-                    width: 40px;
-                    height: 40px;
-                    cursor: pointer;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                }
-                
-                .input-area button:disabled {
-                    opacity: 0.5;
-                    cursor: not-allowed;
-                }
-                
                 .status {
-                    font-size: 11px;
+                    font-size: 12px;
                     color: #6b7280;
                     text-align: center;
                     margin-bottom: 8px;
-                    height: 14px;
+                    height: 16px;
+                }
+
+                @media (max-width: 480px) {
+                    .panel {
+                        width: 100vw;
+                        height: 100dvh;
+                        max-height: 100dvh;
+                        bottom: 0;
+                        right: 0;
+                        margin: 0;
+                        border-radius: 0;
+                    }
+                    .header {
+                        border-radius: 0;
+                        padding-top: max(16px, env(safe-area-inset-top));
+                    }
                 }
             </style>
             
             <div class="widget-container">
-                <div class="chat-window">
+                <div class="panel">
                     <div class="header">
-                        <div class="header-title">AI Guide</div>
-                        <button class="close-btn">&times;</button>
+                        <div>
+                            <div class="header-title" id="headerTitle">Support</div>
+                            <div class="header-subtitle">AI Assistant</div>
+                        </div>
+                        <button class="close-btn" aria-label="Close">&times;</button>
                     </div>
-                    <div class="messages" id="messages"></div>
-                    <div class="chips" id="chipsContainer"></div>
-                    <div class="status" id="statusText"></div>
-                    <form class="input-area" id="chatForm">
-                        <input type="text" id="chatInput" placeholder="Type a message..." autocomplete="off">
-                        <button type="submit" id="sendBtn">
-                            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                                <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path>
-                            </svg>
+                    
+                    <div class="view home-view active" id="homeView">
+                        <div class="home-gradient"></div>
+                        <div class="blocks-container" id="homeBlocks">
+                            <!-- Skeleton loader -->
+                            <div class="block" style="height: 60px; opacity: 0.5;">Loading...</div>
+                        </div>
+                    </div>
+
+                    <div class="view chat-view" id="chatView">
+                        <div class="messages" id="messages"></div>
+                        <div class="chips" id="chatChips"></div>
+                        <div class="status" id="chatStatus"></div>
+                        <form class="input-area" id="chatForm">
+                            <input type="text" id="chatInput" placeholder="Write a message..." autocomplete="off" aria-label="Message text">
+                            <button type="submit" id="sendBtn" aria-label="Send">
+                                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path></svg>
+                            </button>
+                        </form>
+                    </div>
+
+                    <div class="tab-bar">
+                        <button class="tab-btn active" data-tab="home" aria-label="Home Tab">
+                            Home
                         </button>
-                    </form>
+                        <button class="tab-btn" data-tab="chat" aria-label="Chat Tab">
+                            Chat
+                            <div class="unread-badge" id="unreadBadge"></div>
+                        </button>
+                    </div>
                 </div>
-                <button class="launcher">
-                    <svg viewBox="0 0 24 24">
-                        <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/>
-                    </svg>
+                <button class="launcher" aria-label="Open chat">
+                    <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/></svg>
                 </button>
             </div>
         `;
+
+        this.panelEl = this.shadowRoot.querySelector('.panel');
+        this.homeViewEl = this.shadowRoot.getElementById('homeView');
+        this.chatViewEl = this.shadowRoot.getElementById('chatView');
+        this.homeBlocksEl = this.shadowRoot.getElementById('homeBlocks');
         this.messagesEl = this.shadowRoot.getElementById('messages');
-        this.chipsEl = this.shadowRoot.getElementById('chipsContainer');
-        this.statusEl = this.shadowRoot.getElementById('statusText');
+        this.chatChipsEl = this.shadowRoot.getElementById('chatChips');
+        this.chatStatusEl = this.shadowRoot.getElementById('chatStatus');
+        this.chatInput = this.shadowRoot.getElementById('chatInput');
+        this.sendBtn = this.shadowRoot.getElementById('sendBtn');
+        this.unreadBadge = this.shadowRoot.getElementById('unreadBadge');
+        this.headerTitle = this.shadowRoot.getElementById('headerTitle');
     }
 
     setupEventListeners() {
-        const launcher = this.shadowRoot.querySelector('.launcher');
-        const chatWindow = this.shadowRoot.querySelector('.chat-window');
-        const closeBtn = this.shadowRoot.querySelector('.close-btn');
-        const chatForm = this.shadowRoot.getElementById('chatForm');
-        const chatInput = this.shadowRoot.getElementById('chatInput');
-        const sendBtn = this.shadowRoot.getElementById('sendBtn');
-
-        launcher.addEventListener('click', () => {
+        this.shadowRoot.querySelector('.launcher').addEventListener('click', () => {
             this.isOpen = !this.isOpen;
-            chatWindow.classList.toggle('open', this.isOpen);
-            if (this.isOpen) chatInput.focus();
+            this.panelEl.classList.toggle('open', this.isOpen);
+            if (this.isOpen && this.activeTab === 'chat') {
+                this.chatInput.focus();
+                this.hasUnread = false;
+                this.updateTabBar();
+            }
         });
 
-        closeBtn.addEventListener('click', () => {
+        this.shadowRoot.querySelector('.close-btn').addEventListener('click', () => {
             this.isOpen = false;
-            chatWindow.classList.remove('open');
+            this.panelEl.classList.remove('open');
         });
 
-        chatForm.addEventListener('submit', async (e) => {
+        const tabs = this.shadowRoot.querySelectorAll('.tab-btn');
+        tabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                const target = tab.getAttribute('data-tab');
+                this.switchTab(target);
+            });
+        });
+
+        this.shadowRoot.getElementById('chatForm').addEventListener('submit', async (e) => {
             e.preventDefault();
-            const text = chatInput.value.trim();
+            const text = this.chatInput.value.trim();
             if (!text || !this.sessionToken) return;
             
-            chatInput.value = '';
-            chatInput.disabled = true;
-            sendBtn.disabled = true;
-            this.chipsEl.innerHTML = ''; // Clear chips when user types
+            this.chatInput.value = '';
+            this.chatInput.disabled = true;
+            this.sendBtn.disabled = true;
+            this.chatChipsEl.innerHTML = ''; 
             
             this.addMessage({ role: 'user', content: text });
             await this.sendMessage(text);
             
-            chatInput.disabled = false;
-            sendBtn.disabled = false;
-            chatInput.focus();
+            this.chatInput.disabled = false;
+            this.sendBtn.disabled = false;
+            this.chatInput.focus();
         });
     }
 
-    addChips(chips) {
-        this.chipsEl.innerHTML = '';
-        for (const chip of chips) {
-            const btn = document.createElement('button');
-            btn.className = 'chip';
-            btn.textContent = chip.label;
-            btn.addEventListener('click', async () => {
-                btn.classList.add('used');
-                this.chipsEl.innerHTML = '';
-                
-                const chatInput = this.shadowRoot.getElementById('chatInput');
-                const sendBtn = this.shadowRoot.getElementById('sendBtn');
-                chatInput.disabled = true;
-                sendBtn.disabled = true;
-                
-                this.addMessage({ role: 'user', content: chip.label });
-                await this.sendMessage(chip.label);
-                
-                chatInput.disabled = false;
-                sendBtn.disabled = false;
-            });
-            this.chipsEl.appendChild(btn);
+    switchTab(tabId) {
+        this.activeTab = tabId;
+        this.shadowRoot.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+        });
+        
+        this.homeViewEl.classList.toggle('active', tabId === 'home');
+        this.chatViewEl.classList.toggle('active', tabId === 'chat');
+
+        if (tabId === 'chat') {
+            this.hasUnread = false;
+            this.updateTabBar();
+            setTimeout(() => this.chatInput.focus(), 50);
+            this.scrollToBottom();
+        }
+    }
+
+    updateTabBar() {
+        this.unreadBadge.classList.toggle('show', this.hasUnread && this.activeTab !== 'chat');
+    }
+
+    openChatWithText(text) {
+        this.switchTab('chat');
+        if (!this.isOpen) {
+            this.isOpen = true;
+            this.panelEl.classList.add('open');
+        }
+        
+        this.chatInput.value = text;
+        this.chatInput.focus();
+    }
+
+    renderHomeBlocks() {
+        if (this.config && this.config.branding) {
+            const brand = this.config.branding;
+            if (brand.primary_color) {
+                this.shadowRoot.host.style.setProperty('--primary', brand.primary_color);
+            }
+            if (brand.bg_color) {
+                this.shadowRoot.host.style.setProperty('--bg', brand.bg_color);
+            }
+        }
+
+        this.homeBlocksEl.innerHTML = '';
+        for (const block of this.homeBlocks) {
+            const el = document.createElement('div');
+            el.className = \`block block-\${block.type}\`;
+            
+            switch (block.type) {
+                case 'hero':
+                    el.innerHTML = \`
+                        <div class="hero-avatar">\${this.config?.branding?.avatar_initials || 'AI'}</div>
+                        <div>
+                            <div style="font-weight:600; font-size:16px;">\${this.config?.greeting || 'Hi there!'}</div>
+                            <div style="font-size:14px; opacity:0.8;">\${block.tagline || ''}</div>
+                        </div>
+                    \`;
+                    break;
+                case 'ask_anything':
+                    el.className = 'ask-anything-block';
+                    el.innerHTML = \`<input type="text" placeholder="\${block.placeholder || 'Ask me anything...'}" readonly>\`;
+                    el.addEventListener('click', () => {
+                        this.openChatWithText('');
+                    });
+                    break;
+                case 'announcement':
+                    el.innerHTML = \`
+                        <h4>\${block.title}</h4>
+                        <p>\${block.body}</p>
+                    \`;
+                    if (block.url) {
+                        el.style.cursor = 'pointer';
+                        el.addEventListener('click', () => window.open(block.url, '_blank'));
+                    }
+                    break;
+                case 'quick_actions':
+                    const grid = document.createElement('div');
+                    grid.className = 'quick-actions-grid';
+                    for (const action of (block.actions || [])) {
+                        const btn = document.createElement('button');
+                        btn.className = 'quick-action-btn';
+                        btn.textContent = action.label;
+                        btn.addEventListener('click', async () => {
+                            this.openChatWithText(action.label);
+                            this.chatInput.value = '';
+                            this.addMessage({ role: 'user', content: action.label });
+                            this.chatInput.disabled = true;
+                            this.sendBtn.disabled = true;
+                            await this.sendMessage(action.label);
+                            this.chatInput.disabled = false;
+                            this.sendBtn.disabled = false;
+                        });
+                        grid.appendChild(btn);
+                    }
+                    el.appendChild(grid);
+                    break;
+                case 'featured_items':
+                    el.innerHTML = '<h4 style="margin: 0 0 8px 0;">Featured</h4>';
+                    const scroll = document.createElement('div');
+                    scroll.className = 'featured-cards';
+                    for (const item of (block.items || [])) {
+                        const c = document.createElement('div');
+                        c.className = 'featured-card';
+                        c.innerHTML = \`
+                            <h5>\${item.name}</h5>
+                            <p>\${item.description ? item.description.substring(0,60) + '...' : ''}</p>
+                        \`;
+                        c.addEventListener('click', () => this.openChatWithText(\`Tell me more about \${item.name}\`));
+                        scroll.appendChild(c);
+                    }
+                    el.appendChild(scroll);
+                    break;
+                case 'contact_actions':
+                    const list = document.createElement('div');
+                    list.className = 'contact-actions-list';
+                    for (const act of (block.actions || [])) {
+                        const a = document.createElement('a');
+                        a.className = 'contact-btn';
+                        a.href = act.url || '#';
+                        a.target = '_blank';
+                        a.textContent = act.label;
+                        list.appendChild(a);
+                    }
+                    el.appendChild(list);
+                    break;
+                default:
+                    el.innerHTML = \`<em>Unsupported block: \${block.type}</em>\`;
+            }
+            this.homeBlocksEl.appendChild(el);
         }
     }
 
@@ -402,69 +741,68 @@ class SmartAgentWidget extends HTMLElement {
         this.scrollToBottom();
         return div;
     }
-    
-    addCards(cards) {
-        const container = document.createElement('div');
-        container.className = 'cards';
-        
-        for (const card of cards) {
-            const cardEl = document.createElement('div');
-            cardEl.className = 'card';
-            cardEl.innerHTML = \`
-                \${card.image_url ? \`<img src="\${card.image_url}" class="card-img" alt="\${card.title}">\` : \`<div class="card-img"></div>\`}
-                <h4>\${card.title}</h4>
-                <p><strong>\${card.price}</strong></p>
-                <p>\${card.reason}</p>
-                <div class="card-actions">
-                    <button class="card-btn primary">View Details</button>
-                    <button class="card-btn">Tell me more</button>
-                </div>
-            \`;
-            const tellMeMore = cardEl.querySelector('.card-btn:not(.primary)');
-            tellMeMore.addEventListener('click', async () => {
-                this.chipsEl.innerHTML = '';
-                const msg = \`Tell me more about \${card.title}\`;
-                this.addMessage({ role: 'user', content: msg });
-                await this.sendMessage(msg);
-            });
-            container.appendChild(cardEl);
+
+    addRichBlocks(blocks) {
+        for (const block of blocks) {
+            if (block.type === 'text') {
+                this.addMessage({ role: 'assistant', content: block.content });
+            } else if (block.type === 'chips') {
+                this.addChips(block.options);
+            } else if (block.type === 'cards') {
+                const container = document.createElement('div');
+                container.className = 'rich-cards';
+                for (const item of (block.items || [])) {
+                    const card = document.createElement('div');
+                    card.className = 'rich-card';
+                    card.innerHTML = \`
+                        <h4>\${item.name}</h4>
+                        <p>\${item.description || ''}</p>
+                        <div style="margin-top:4px; font-weight:bold; font-size:12px;">
+                            \${item.price_min ? \`From \${item.currency} \${item.price_min}\` : 'Price on request'}
+                        </div>
+                    \`;
+                    container.appendChild(card);
+                }
+                this.messagesEl.appendChild(container);
+            } else if (block.type === 'contact_actions') {
+                const container = document.createElement('div');
+                container.className = 'rich-cards';
+                for (const act of (block.actions || [])) {
+                    const btn = document.createElement('a');
+                    btn.className = 'chip';
+                    btn.href = act.value || '#';
+                    btn.target = '_blank';
+                    btn.textContent = act.label;
+                    btn.style.display = 'inline-block';
+                    btn.style.textDecoration = 'none';
+                    container.appendChild(btn);
+                }
+                this.messagesEl.appendChild(container);
+            }
         }
-        this.messagesEl.appendChild(container);
         this.scrollToBottom();
     }
 
-    addContactActions(actions) {
-        if (!actions || actions.length === 0) return;
-        const container = document.createElement('div');
-        container.className = 'cards';
-        
-        for (const action of actions) {
+    addChips(chips) {
+        this.chatChipsEl.innerHTML = '';
+        for (const chip of chips) {
             const btn = document.createElement('button');
-            btn.className = 'card-btn primary';
-            btn.style.width = '100%';
-            btn.style.marginTop = '8px';
-            btn.style.display = 'flex';
-            btn.style.alignItems = 'center';
-            btn.style.justifyContent = 'center';
-            btn.style.gap = '8px';
-            
-            // Simple icon based on kind
-            const icon = action.kind === 'whatsapp' ? '💬' : '📞';
-            btn.innerHTML = `<span>${icon}</span> <span>${action.label}</span>`;
-            
-            btn.addEventListener('click', () => {
-                if (action.kind === 'whatsapp') {
-                    window.open(`https://wa.me/${action.value.replace(/[^0-9]/g, '')}`, '_blank');
-                } else if (action.kind === 'phone') {
-                    window.open(`tel:${action.value}`, '_self');
-                } else if (action.kind === 'link') {
-                    window.open(action.value, '_blank');
-                }
+            btn.className = 'chip';
+            btn.textContent = chip.label;
+            btn.addEventListener('click', async () => {
+                btn.classList.add('used');
+                this.chatChipsEl.innerHTML = '';
+                this.chatInput.disabled = true;
+                this.sendBtn.disabled = true;
+                
+                this.addMessage({ role: 'user', content: chip.label });
+                await this.sendMessage(chip.label);
+                
+                this.chatInput.disabled = false;
+                this.sendBtn.disabled = false;
             });
-            container.appendChild(btn);
+            this.chatChipsEl.appendChild(btn);
         }
-        this.messagesEl.appendChild(container);
-        this.scrollToBottom();
     }
 
     scrollToBottom() {
@@ -490,9 +828,8 @@ class SmartAgentWidget extends HTMLElement {
 
             const reader = res.body.getReader();
             const decoder = new TextDecoder('utf-8');
-            
-            let assistantMsgEl = null;
             let currentText = '';
+            let isThinking = true;
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -512,25 +849,14 @@ class SmartAgentWidget extends HTMLElement {
                             const data = JSON.parse(dataStr);
                             
                             if (this.currentEvent === 'status') {
-                                this.statusEl.textContent = data.text;
-                            } else if (this.currentEvent === 'delta') {
-                                this.statusEl.textContent = '';
-                                if (!assistantMsgEl) {
-                                    assistantMsgEl = this.addMessage({ role: 'assistant', content: '' });
-                                }
-                                currentText += data.text;
-                                assistantMsgEl.textContent = currentText;
-                                this.scrollToBottom();
-                            } else if (this.currentEvent === 'cards') {
-                                this.addCards(data.cards);
-                            } else if (this.currentEvent === 'contact_actions') {
-                                this.addContactActions(data.actions);
+                                this.chatStatusEl.textContent = data.text || data.node;
+                            } else if (this.currentEvent === 'blocks') {
+                                this.chatStatusEl.textContent = '';
+                                this.addRichBlocks(data.blocks);
                             } else if (this.currentEvent === 'done') {
-                                this.statusEl.textContent = '';
+                                this.chatStatusEl.textContent = '';
                             }
-                        } catch(e) {
-                            console.error("Failed to parse SSE", e);
-                        }
+                        } catch(e) { }
                     }
                 }
             }
@@ -542,9 +868,8 @@ class SmartAgentWidget extends HTMLElement {
 
 customElements.define('smart-agent-widget', SmartAgentWidget);
 
-// Auto-inject to page
+// Auto-inject
 (function() {
-    // Check if script tag has attributes
     const scriptTag = document.currentScript;
     let tenant = 'wk_test';
     let api = 'http://localhost:8000';

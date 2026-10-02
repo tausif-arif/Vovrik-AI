@@ -355,8 +355,9 @@ export type AgentSettings = {
   tone?: string;
   languages?: string[];
   placeholder?: string;
-  chips?: string[];
+  chips?: any[];
   actions?: AgentAction[];
+  blocks?: any[];
   brand_color?: string;
 };
 

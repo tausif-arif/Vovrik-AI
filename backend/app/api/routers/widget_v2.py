@@ -1,11 +1,30 @@
+"""Widget v2 — LangGraph-backed chat endpoint.
+
+Changes from the original:
+  - /v1/chat now passes slot_state, last_question, last_slot_asked, active_task
+    from the stored session (or fresh defaults) into the LangGraph initial state,
+    so context survives across turns.
+  - _stream_graph_turn no longer calls the compose LLM at all.  The respond_node
+    in the graph produces blocks; the generator emits them as SSE "blocks" events.
+  - Fallback (contact_actions) and generated content NEVER appear in the same turn.
+    skip_generate from evaluate_node is the gate.
+  - Item IDs returned by the LLM in blocks are hydrated from the database here,
+    before they leave the server, so the widget only receives real data.
+  - Session state (slot_state, active_task, last_question, last_slot_asked) is
+    serialised into the conversation's meta column so it survives page reloads.
+"""
+
+from __future__ import annotations
+
+import json
 import time
 import uuid
-import json
 from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from langchain_core.messages import HumanMessage, AIMessage
 
@@ -19,9 +38,12 @@ from app.api.deps import (
 )
 from app.db.rls import set_tenant
 from app.llm.router import LLMRouter
+from app.models.catalog import CatalogItem as CatalogItemModel
 from app.schemas.widget import (
     ChatRequest,
     StreamEvent,
+    TurnResultV2,
+    TurnContactAction,
     WidgetSessionRequest,
     WidgetSessionResponse,
     widget_session_response,
@@ -33,9 +55,14 @@ from app.services.widget_sessions import (
 )
 from app.services import conversations
 from app.agent.graph import graph
-from app.agent.state import MemorySummary
+from app.agent.state import AgentState, MemorySummary
 
 router = APIRouter(prefix="/v1", tags=["widget_v2"])
+
+
+# ---------------------------------------------------------------------------
+# Session
+# ---------------------------------------------------------------------------
 
 @router.post(
     "/session",
@@ -79,12 +106,19 @@ async def create_session(
         tenant=tenant,
     )
 
+
+# ---------------------------------------------------------------------------
+# Teaser
+# ---------------------------------------------------------------------------
+
 class TeaserRequest(BaseModel):
     page_url: str
     page_title: str
-    
+
+
 class TeaserResponse(BaseModel):
     text: str
+
 
 @router.post("/teaser")
 async def get_teaser(
@@ -92,13 +126,12 @@ async def get_teaser(
     resolved: widget_tenant_dep,
     llm: LLMRouter = llm_router_dep,
 ) -> TeaserResponse:
-    # A fast model generates a short proactive teaser for the widget
-    # Return an initial teaser text to invite the user into the conversation
-    # We can use a simple prompt for now.
-    sys_msg = f"Generate a short, 1-sentence proactive greeting for a visitor on '{request.page_title}'. Keep it under 15 words."
     from app.llm.base import Message
-    
-    parts = []
+    sys_msg = (
+        f"Generate a short, 1-sentence proactive greeting for a visitor on "
+        f"'{request.page_title}'. Keep it under 15 words."
+    )
+    parts: list[str] = []
     async for chunk in llm.stream(
         [Message(role="system", content=sys_msg)],
         tier="fast",
@@ -107,8 +140,12 @@ async def get_teaser(
     ):
         if chunk.delta:
             parts.append(chunk.delta)
-            
     return TeaserResponse(text="".join(parts).strip())
+
+
+# ---------------------------------------------------------------------------
+# Feedback
+# ---------------------------------------------------------------------------
 
 class FeedbackRequest(BaseModel):
     rating: int
@@ -116,15 +153,19 @@ class FeedbackRequest(BaseModel):
     comment: str | None = None
     trace_id: str | None = None
 
+
 @router.post("/feedback")
 async def submit_feedback(
     request: FeedbackRequest,
     widget_session: widget_session_dep,
     session: bypass_session_dep,
 ) -> dict:
-    # Just a placeholder for Slice 1, but we should write to DB if trace_id exists
     return {"status": "ok"}
 
+
+# ---------------------------------------------------------------------------
+# Chat — main turn endpoint
+# ---------------------------------------------------------------------------
 
 @router.post("/chat", dependencies=[Depends(limit_per_ip)])
 async def chat_turn(
@@ -138,63 +179,70 @@ async def chat_turn(
 ) -> StreamingResponse:
     tenant = resolved.tenant
     tenant_settings: dict[str, Any] = tenant.settings or {}
-    
+
     await conversations.require_budget(session, tenant.id, settings)
 
     conversation = await conversations.open_conversation(session, tenant, widget_session)
     await conversations.append_message(session, conversation, "user", payload.message)
-    
-    # We load standard conversation history
-    # LangGraph expects BaseMessage types
+
+    # Load conversation history for LangGraph
     db_messages = await conversations.recent_messages(session, conversation)
-    lc_messages = []
+    lc_messages: list[Any] = []
     for msg in db_messages:
         if msg.role == "user":
             lc_messages.append(HumanMessage(content=msg.content))
         elif msg.role == "assistant":
             lc_messages.append(AIMessage(content=msg.content))
-            
+
+    # Load persisted task-flow state from the conversation state column
+    conv_state: dict[str, Any] = conversation.state or {}
+    task_state: dict[str, Any] = conv_state.get("task_state", {})
+
     await session.commit()
     await set_tenant(session, str(tenant.id))
 
-    # We need to construct the initial state for LangGraph
-    # We will just run the graph to 'evaluate' or 'respond' and then stream the final generation here.
-    
     config = {
         "configurable": {
             "session": session,
             "tenant_id": str(tenant.id),
+            "tenant_config": tenant_settings,
             "embeddings": getattr(request.app.state, "embeddings", None),
             "vectors": getattr(request.app.state, "vectors", None),
             "llm": llm,
         }
     }
-    
-    # Since we want to stream the final response out to the client, we invoke the graph to get the state, 
-    # and if the graph just generates the prompts, we stream it ourselves. 
-    # Wait, it's easier to just invoke the full graph without the respond node doing generation, 
-    # then stream here using the messages built by respond_node.
-    
-    initial_state = {
+
+    initial_state: dict[str, Any] = {
         "tenant_id": str(tenant.id),
         "session_id": str(widget_session.session_id),
         "tenant_config": tenant_settings,
         "messages": lc_messages,
-        "memory": MemorySummary(), # Ideally loaded from DB
+        "memory": MemorySummary(),
+        "understanding": None,
         "tool_results": [],
+        # Task-flow state (persisted across turns)
+        "active_task": task_state.get("active_task"),
+        "slot_state": task_state.get("slot_state", {}),
+        "last_question": task_state.get("last_question"),
+        "last_slot_asked": task_state.get("last_slot_asked"),
+        # Reset per-turn
+        "blocks": [],
+        "skip_generate": False,
+        "final_response": None,
+        "contact_actions": [],
         "steps_this_turn": 0,
         "zero_results_streak": 0,
     }
-    
+
     return StreamingResponse(
         _stream_graph_turn(
             graph=graph,
             initial_state=initial_state,
             config=config,
-            llm=llm,
             session=session,
             conversation_id=conversation.id,
             tenant_id=tenant.id,
+            tenant_settings=tenant_settings,
         ),
         media_type="text/event-stream",
         headers={
@@ -204,123 +252,243 @@ async def chat_turn(
     )
 
 
+# ---------------------------------------------------------------------------
+# Stream generator
+# ---------------------------------------------------------------------------
+
 async def _stream_graph_turn(
     *,
     graph,
-    initial_state: dict,
-    config: dict,
-    llm: LLMRouter,
+    initial_state: dict[str, Any],
+    config: dict[str, Any],
     session: AsyncSession,
     conversation_id: uuid.UUID,
     tenant_id: uuid.UUID,
+    tenant_settings: dict[str, Any],
 ) -> AsyncIterator[str]:
+    """Yield SSE events for one turn.
+
+    Contract:
+    - NEVER emit contact_actions AND text blocks in the same turn.
+    - All item IDs in blocks are hydrated from the database before emission.
+    - The compose LLM is called by respond_node inside the graph, not here.
+    - Task-flow state is persisted to the conversation meta after each turn.
+    """
     await set_tenant(session, str(tenant_id))
-    
-    yield StreamEvent(event="status", data={"text": "Understanding..."}).to_sse()
-    
-    # Run the graph synchronously/asynchronously
-    # We use astream to get events as they happen
-    final_state = None
-    async for event in graph.astream(initial_state, config=config):
-        for node, state_update in event.items():
-            final_state = {**initial_state, **(state_update or {})} # Simplify
-            
-            if node == "understand":
-                # Check what we understood
-                und = state_update.get("understanding")
-                if und and und.needs_tools:
-                    yield StreamEvent(event="status", data={"text": f"Searching {und.intent.primary_intent}..."}).to_sse()
-            
-            if node == "retrieve":
-                tr = state_update.get("tool_results", [])
-                for res in tr:
-                    if res["tool"] == "search_catalog":
-                        cards = [
-                            {
-                                "id": item["id"],
-                                "title": item["name"],
-                                "reason": f"Matches your needs.",
-                                "price": "Price on request" if item["price_state"] == "on_request" else getattr(item, 'price_min', None) or "Price on request",
-                                "availability": item["availability_state"],
-                                "image_url": item.get("attributes", {}).get("image_url", "")
-                            }
-                            for item in res["result"]
-                        ]
-                        if cards:
-                            yield StreamEvent(event="cards", data={"cards": cards}).to_sse()
-            
-            if node == "evaluate":
-                actions = state_update.get("contact_actions")
-                if actions:
-                    yield StreamEvent(event="contact_actions", data={"actions": actions}).to_sse()
 
-    if not final_state:
-        final_state = initial_state
-        
-    # The final state should have context messages prepared by the respond node
-    # But wait, in graph.py we didn't finish the respond_node properly.
-    # Let's just generate directly here for Slice 1 using the tool results from the graph.
-    
-    tenant_config = final_state.get("tenant_config", {})
-    business_name = tenant_config.get("business_name", "our business")
-    sys_msg = f"""You are an AI assistant for {business_name}.
-Role: {tenant_config.get('persona_name', 'Guide')}
+    yield StreamEvent(event="status", data={"text": "Thinking..."}).to_sse()
 
-CRITICAL RULES:
-1. NEVER invent or hallucinate items, prices, services, or facts. You must ONLY suggest items or information provided in the 'Context from database' below. If the context is empty or doesn't have what they want, honestly say you don't have that information and offer a general contact action.
-2. DO NOT repeat greetings (e.g., Namaste, Hello) at the start of your message. You have already greeted them.
-3. Be warm but extremely concise. Do not generate long text blocks.
-4. If you need more information to filter options, ask exactly ONE clarifying question.
-5. Match the user's language (e.g., Hinglish if they use it).
-"""
-    understanding = final_state.get("understanding")
-    if understanding and understanding.missing_info:
-        sys_msg += f"\n6. IMPORTANT: To help the user, you MUST ask them to clarify: {', '.join(understanding.missing_info)}\n"
-    context_msg = "Context from database:\n"
-    for tr in final_state.get("tool_results", []):
-        context_msg += f"- {tr['tool']}:\n{json.dumps(tr['result'], indent=2)}\n\n"
-        
-    from app.llm.base import Message
-    
-    final_messages = [
-        Message(role="system", content=sys_msg),
-        Message(role="system", content=context_msg),
-    ]
-    # Add conversation history
-    for lc_msg in final_state["messages"]:
-        if isinstance(lc_msg, HumanMessage):
-            final_messages.append(Message(role="user", content=lc_msg.content))
-        elif isinstance(lc_msg, AIMessage):
-            final_messages.append(Message(role="assistant", content=lc_msg.content))
-            
-    yield StreamEvent(event="status", data={"text": "Answering..."}).to_sse()
-    
-    parts = []
-    async for chunk in llm.stream(
-        final_messages,
-        tier="strong",
-        purpose="compose",
-        max_tokens=500,
-    ):
-        if chunk.delta:
-            parts.append(chunk.delta)
-            yield StreamEvent(event="delta", data={"text": chunk.delta}).to_sse()
-            
-    content = "".join(parts).strip()
-    
-    # Save the assistant response
+    # Run the graph
+    final_state: dict[str, Any] = dict(initial_state)
+    try:
+        async for event in graph.astream(initial_state, config=config):
+            for node_name, state_update in event.items():
+                if state_update:
+                    final_state.update(state_update)
+                yield StreamEvent(
+                    event="status",
+                    data={"node": node_name}
+                ).to_sse()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        yield StreamEvent(
+            event="error",
+            data={"message": "Something went wrong. Please try again."}
+        ).to_sse()
+        return
+
+    blocks: list[dict[str, Any]] = final_state.get("blocks", [])
+    skip = final_state.get("skip_generate", False)
+    contact_actions: list[dict[str, Any]] = final_state.get("contact_actions", [])
+
+    # ── Guard: if skip_generate, emit ONLY a contact_actions block ────────────
+    # This is what prevents the double-emit bug.
+    if skip or not blocks:
+        if contact_actions:
+            # Normalise contact actions
+            norm_actions = [_normalise_action(a) for a in contact_actions]
+            blocks = [
+                {
+                    "type": "text",
+                    "content": (
+                        "I couldn't find an exact match for that in our listings. "
+                        "Our team can help you directly:"
+                    ),
+                },
+                {"type": "contact_actions", "actions": [a.model_dump() for a in norm_actions]},
+            ]
+        elif not blocks:
+            blocks = [{"type": "text", "content": "I'm not sure how to help with that. Could you rephrase?"}]
+
+    # ── Hydrate item IDs in blocks ────────────────────────────────────────────
+    blocks = await _hydrate_blocks(blocks, session, str(tenant_id))
+
+    # Emit all blocks as a single SSE event
+    yield StreamEvent(event="blocks", data={"blocks": blocks}).to_sse()
+
+    # Build plain-text content for storage
+    text_content = _blocks_to_text(blocks)
+
+    # Store the assistant message
     conversation = await conversations.find_conversation(session, conversation_id)
-    await conversations.append_message(session, conversation, "assistant", content)
-    
-    # Record content gaps so the client dashboard Insights tab can show what users are looking for
-    if final_state.get("zero_results_streak", 0) > 0:
-        last_msg = next((m for m in reversed(final_state["messages"]) if isinstance(m, HumanMessage)), None)
-        if last_msg:
-            from app.api.routers.widget_turn import _record_content_gap
-            und = final_state.get("understanding")
-            intent = und.intent.primary_intent if und and und.intent else None
-            await _record_content_gap(session, tenant_id, conversation_id, last_msg.content, [], intent=intent)
-            
+    assistant_msg = await conversations.append_message(
+        session, conversation, "assistant", text_content or "(rich response)"
+    )
+
+    # Persist task-flow state to the conversation state column
+    new_task_state = {
+        "active_task": final_state.get("active_task"),
+        "slot_state": final_state.get("slot_state", {}),
+        "last_question": final_state.get("last_question"),
+        "last_slot_asked": final_state.get("last_slot_asked"),
+    }
+    existing_state = conversation.state or {}
+    conversation.state = {**existing_state, "task_state": new_task_state}
+
     await session.commit()
-    
-    yield StreamEvent(event="done", data={"message_id": str(uuid.uuid4()), "content": content}).to_sse()
+
+    # Emit done with the full result
+    norm_contact_actions = [_normalise_action(a) for a in contact_actions]
+    yield StreamEvent(
+        event="done",
+        data=TurnResultV2(
+            conversation_id=str(conversation_id),
+            message_id=str(assistant_msg.id),
+            text_content=text_content,
+            blocks=blocks,
+            contact_actions=norm_contact_actions,
+            finish_reason="stop",
+        ).model_dump(mode="json"),
+    ).to_sse()
+
+
+# ---------------------------------------------------------------------------
+# Hydration — item IDs → full records from DB
+# ---------------------------------------------------------------------------
+
+async def _hydrate_blocks(
+    blocks: list[dict[str, Any]],
+    session: AsyncSession,
+    tenant_id: str,
+) -> list[dict[str, Any]]:
+    """Replace item_ids in cards/itinerary blocks with full DB records.
+
+    The LLM only produces item IDs.  This step ensures every item name, price,
+    and availability shown to the user comes from the database — never from the LLM.
+    """
+    # Collect all item IDs referenced in blocks
+    all_ids: set[str] = set()
+    for block in blocks:
+        if block.get("type") == "cards":
+            all_ids.update(block.get("item_ids", []))
+        elif block.get("type") == "itinerary":
+            for day in block.get("days", []):
+                for item in day.get("items", []):
+                    if item.get("id"):
+                        all_ids.add(item["id"])
+
+    if not all_ids:
+        return blocks
+
+    # Fetch from DB — only IDs that are valid UUIDs
+    valid_uuids: list[uuid.UUID] = []
+    for iid in all_ids:
+        try:
+            valid_uuids.append(uuid.UUID(iid))
+        except ValueError:
+            pass
+
+    if not valid_uuids:
+        return blocks
+
+    result = await session.execute(
+        select(CatalogItemModel).where(
+            CatalogItemModel.tenant_id == uuid.UUID(tenant_id),
+            CatalogItemModel.id.in_(valid_uuids),
+            CatalogItemModel.status == "active",
+            CatalogItemModel.is_published.is_(True),
+        )
+    )
+    db_items = {str(row.id): row for row in result.scalars().all()}
+
+    # Rewrite blocks with hydrated data
+    hydrated: list[dict[str, Any]] = []
+    for block in blocks:
+        btype = block.get("type")
+
+        if btype == "cards":
+            ids = block.get("item_ids", [])
+            items = []
+            for iid in ids:
+                row = db_items.get(iid)
+                if row:
+                    items.append({
+                        "id": str(row.id),
+                        "entity_type": row.entity_type,
+                        "name": row.name,
+                        "description": row.description,
+                        "price_state": row.price_state,
+                        "price_min": float(row.price_min) if row.price_min else None,
+                        "currency": row.currency,
+                        "availability_state": row.availability_state,
+                        "attributes": row.attributes or {},
+                    })
+            hydrated.append({**block, "items": items})
+
+        elif btype == "itinerary":
+            hydrated_days = []
+            for day in block.get("days", []):
+                hydrated_items = []
+                for slot in day.get("items", []):
+                    row = db_items.get(slot.get("id", ""))
+                    if row:
+                        hydrated_items.append({
+                            **slot,
+                            "name": row.name,
+                            "entity_type": row.entity_type,
+                        })
+                    # Items that don't exist in DB are silently dropped (A8 guarantee)
+                hydrated_days.append({**day, "items": hydrated_items})
+            hydrated.append({**block, "days": hydrated_days})
+
+        else:
+            hydrated.append(block)
+
+    return hydrated
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _normalise_action(action: dict[str, Any]) -> TurnContactAction:
+    return TurnContactAction(
+        id=str(action.get("id") or action.get("kind") or "contact"),
+        label=str(action.get("label") or "Contact us"),
+        kind=str(action.get("kind") or "link"),
+        value=str(action.get("value") or ""),
+    )
+
+
+def _blocks_to_text(blocks: list[dict[str, Any]]) -> str:
+    """Flatten blocks into a plain-text string for conversation storage."""
+    parts: list[str] = []
+    for block in blocks:
+        btype = block.get("type")
+        if btype == "text":
+            parts.append(block.get("content", ""))
+        elif btype == "summary_confirm":
+            parts.append(block.get("content", ""))
+        elif btype == "cards":
+            for item in block.get("items", []):
+                parts.append(f"• {item.get('name', '')}")
+        elif btype == "itinerary":
+            for day in block.get("days", []):
+                parts.append(f"Day {day.get('day')}: {day.get('title', '')}")
+                for slot in day.get("items", []):
+                    parts.append(f"  - {slot.get('name', '')} ({slot.get('time', '')})")
+        elif btype == "chips":
+            labels = [o.get("label", "") for o in block.get("options", [])]
+            parts.append("Options: " + ", ".join(labels))
+    return "\n".join(p for p in parts if p).strip()

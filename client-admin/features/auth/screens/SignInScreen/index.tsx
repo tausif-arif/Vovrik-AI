@@ -83,7 +83,7 @@ export function SignInScreen() {
             {submitting ? "Logging in" : "Log in"}
           </Button>
 
-          <Button type="button" variant="outline" size="pill" onClick={handleDemoLogin} disabled={submitting} className="w-full">
+          <Button type="button" variant="secondary" size="pill" onClick={handleDemoLogin} disabled={submitting} className="w-full">
             Demo 1-Click Login
           </Button>
 

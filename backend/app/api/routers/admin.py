@@ -857,11 +857,16 @@ async def playground_stream(
 
     settings_dict = tenant.settings or {}
     
+    conversation = await conversations_service.find_conversation(session, conversation_id)
+    
     # We load standard conversation history
     # LangGraph expects BaseMessage types
     db_messages = await conversations_service.recent_messages(
-        session, await conversations_service.find_conversation(session, conversation_id)
+        session, conversation
     )
+    
+    conv_state = conversation.state or {}
+    task_state = conv_state.get("task_state", {})
     lc_messages = []
     for msg in db_messages:
         if msg.role == "user":
@@ -885,7 +890,16 @@ async def playground_stream(
         "tenant_config": settings_dict,
         "messages": lc_messages,
         "memory": MemorySummary(),
+        "understanding": None,
         "tool_results": [],
+        "active_task": task_state.get("active_task"),
+        "slot_state": task_state.get("slot_state", {}),
+        "last_question": task_state.get("last_question"),
+        "last_slot_asked": task_state.get("last_slot_asked"),
+        "blocks": [],
+        "skip_generate": False,
+        "final_response": None,
+        "contact_actions": [],
         "steps_this_turn": 0,
         "zero_results_streak": 0,
     }
@@ -895,10 +909,10 @@ async def playground_stream(
             graph=graph,
             initial_state=initial_state,
             config=config,
-            llm=llm,
             session=session,
             conversation_id=conversation_id,
             tenant_id=tenant.id,
+            tenant_settings=settings_dict,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},

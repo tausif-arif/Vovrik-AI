@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button, Card, Eyebrow } from "../../../../shared/components/Button";
-import { getSession } from "../../../../shared/api/client";
+import { apiFetch, getSession, setSession } from "../../../../shared/api/client";
 import { fetchAgent } from "../../api/dashboardApi";
 
 type Turn = {
@@ -30,8 +30,12 @@ type Turn = {
 
 export function HostedChat({
   variant = "inline",
+  previewSettings,
+  onPreviewClick,
 }: {
   variant?: "inline" | "floating";
+  previewSettings?: any;
+  onPreviewClick?: (element: string) => void;
 }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -43,24 +47,39 @@ export function HostedChat({
   const logRef = useRef<HTMLDivElement>(null);
 
   // Greeting and chips come from the tenant's saved agent config, so the playground
-  // shows the same opener a visitor will see. The greeting text itself is drawn by the
-  // assistant in conversation; only the quick-reply chips are rendered here.
+  // shows the same opener a visitor will see.
   useEffect(() => {
+    if (previewSettings) {
+      const saved = previewSettings.chips;
+      setChips(Array.isArray(saved) ? saved.map((s, i) => ({ id: `chip-${i}`, label: typeof s === 'string' ? s : s.label || String(s) })) : []);
+      // Preload greeting from settings if we don't have turns yet
+      if (turns.length === 0 && previewSettings.greeting) {
+        setTurns([{ role: "agent", text: previewSettings.greeting }]);
+      } else if (turns.length > 0 && turns[0].role === "agent" && previewSettings.greeting) {
+        const newTurns = [...turns];
+        newTurns[0].text = previewSettings.greeting;
+        setTurns(newTurns);
+      }
+      return;
+    }
+
     let cancelled = false;
     (async () => {
       try {
         const agent = await fetchAgent();
         const saved = agent.settings.chips;
-        if (!cancelled) setChips(Array.isArray(saved) ? saved : []);
+        if (!cancelled) setChips(Array.isArray(saved) ? saved.map((s, i) => ({ id: `chip-${i}`, label: typeof s === 'string' ? s : s.label || String(s) })) : []);
+        if (!cancelled && turns.length === 0 && agent.settings.greeting) {
+          setTurns([{ role: "agent", text: agent.settings.greeting }]);
+        }
       } catch {
-        // A missing chip list is cosmetic. Failing the whole panel over it would hide
-        // a working chat behind an error that looks like the agent is broken.
+        // A missing chip list is cosmetic.
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [previewSettings]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
@@ -80,12 +99,35 @@ export function HostedChat({
     ]);
 
     try {
-      const session = getSession();
+      // Ensure we have a fresh access token before opening the SSE stream.
+      // The access token is short-lived (30 min); if it has expired the backend
+      // returns 401 immediately. We call /auth/refresh (which uses the HttpOnly
+      // refresh cookie the browser already holds) to silently get a new one.
+      let accessToken = getSession()?.accessToken ?? null;
+      try {
+        const refreshed = await apiFetch<{ access_token: string }>("/v1/auth/refresh", {
+          method: "POST",
+          anonymous: true, // uses the cookie, not the Authorization header
+        });
+        if (refreshed?.access_token) {
+          accessToken = refreshed.access_token;
+          // Persist so subsequent calls inside this tab also use the fresh token
+          const current = getSession();
+          if (current) {
+            setSession({ ...current, accessToken: refreshed.access_token });
+          }
+        }
+      } catch {
+        // Refresh failed (user genuinely logged out or cookie gone).
+        // Fall through with whatever token we have; if it is also gone the
+        // backend will return 401 and the error handler below will show it.
+      }
+
       const response = await fetch("/v1/admin/playground/stream", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(session ? { Authorization: `Bearer ${session.accessToken}` } : {}),
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
         body: JSON.stringify({
           message,
@@ -279,8 +321,9 @@ export function HostedChat({
                       turn.failed
                         ? "border border-error bg-error-soft text-error-deep"
                         : "bg-canvas border border-hairline text-ink"
-                    }`
+                    } ${onPreviewClick && index === 0 ? 'cursor-pointer ring-1 ring-transparent hover:border-primary hover:ring-primary/20 transition-all' : ''}`
               }
+              onClick={() => { if (onPreviewClick && turn.role === "agent" && index === 0) onPreviewClick("greeting"); }}
             >
               <p className="whitespace-pre-wrap">{turn.text}</p>
               {turn.contact && turn.contact.length > 0 && (
@@ -302,8 +345,15 @@ export function HostedChat({
             <button
               key={chip.id || chip.label}
               type="button"
-              onClick={() => setInput(chip.label)}
-              className="rounded-full border border-hairline px-3 py-1 text-xs text-mute transition hover:border-ink hover:text-ink bg-canvas hover:shadow-level-2"
+              onClick={() => {
+                if (onPreviewClick) {
+                  onPreviewClick("chips");
+                } else {
+                  setInput(chip.label);
+                  setTimeout(() => send(), 0);
+                }
+              }}
+              className={`rounded-full border border-hairline px-3 py-1 text-xs text-mute transition hover:border-ink hover:text-ink bg-canvas hover:shadow-level-2 ${onPreviewClick ? 'hover:border-primary ring-1 ring-transparent hover:ring-primary/20' : ''}`}
             >
               {chip.label}
             </button>

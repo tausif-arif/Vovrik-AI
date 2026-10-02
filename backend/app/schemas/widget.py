@@ -190,7 +190,7 @@ class StreamEvent(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    event: Literal["status", "delta", "done", "cards", "contact_actions", "error"]
+    event: Literal["status", "delta", "done", "cards", "contact_actions", "error", "blocks"]
     data: dict[str, Any] = Field(default_factory=dict)
 
     def to_sse(self) -> str:
@@ -202,3 +202,128 @@ class StreamEvent(BaseModel):
 
 def _json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+# ---------------------------------------------------------------------------
+# Rich response block types
+# These are validated server-side.  The widget renders each type natively.
+# The LLM only picks item IDs and block types; the server hydrates all details.
+# ---------------------------------------------------------------------------
+
+class TextBlock(BaseModel):
+    """Plain conversational prose."""
+    type: Literal["text"] = "text"
+    content: str = Field(max_length=2000)
+
+
+class ChipOption(BaseModel):
+    id: str = Field(max_length=128)
+    label: str = Field(max_length=120)
+    kind: str = "suggestion"
+
+
+class ChipsBlock(BaseModel):
+    """Quick-reply chips — single or multi-select."""
+    type: Literal["chips"] = "chips"
+    mode: Literal["single", "multi"] = "single"
+    slot: str = Field(default="", max_length=64)
+    options: list[ChipOption] = Field(default_factory=list, max_length=10)
+
+
+class StepperBlock(BaseModel):
+    """Numeric stepper widget (days, guests)."""
+    type: Literal["stepper"] = "stepper"
+    slot: str = Field(max_length=64)
+    label: str = Field(max_length=120)
+    min: int = 1
+    max: int = 30
+    default: int = 1
+
+
+class DateRangeBlock(BaseModel):
+    """Date range picker."""
+    type: Literal["date_range"] = "date_range"
+    slot: str = Field(max_length=64)
+
+
+class CardItem(BaseModel):
+    """One hydrated catalog item for a card."""
+    id: str
+    entity_type: str
+    name: str
+    description: str | None = None
+    price_state: str = "unknown"
+    price_min: float | None = None
+    currency: str | None = None
+    availability_state: str = "unknown"
+    attributes: dict[str, Any] = Field(default_factory=dict)
+
+
+class CardsBlock(BaseModel):
+    """Up to 3 hydrated catalog items."""
+    type: Literal["cards"] = "cards"
+    # item_ids come from the LLM; hydrated items come from the DB
+    item_ids: list[str] = Field(default_factory=list, max_length=3)
+    items: list[CardItem] = Field(default_factory=list)
+
+
+class ItinerarySlot(BaseModel):
+    id: str  # catalog item id
+    time: Literal["morning", "afternoon", "evening", "full_day"] = "morning"
+    reason: str = Field(max_length=200)
+    # Hydrated
+    name: str = ""
+    entity_type: str = ""
+
+
+class ItineraryDay(BaseModel):
+    day: int
+    title: str = Field(max_length=120)
+    items: list[ItinerarySlot] = Field(default_factory=list)
+
+
+class ItineraryBlock(BaseModel):
+    """Day-by-day itinerary built from real catalog items."""
+    type: Literal["itinerary"] = "itinerary"
+    days: list[ItineraryDay] = Field(default_factory=list)
+
+
+class SummaryConfirmBlock(BaseModel):
+    """Shows what the agent understood before delivering the result."""
+    type: Literal["summary_confirm"] = "summary_confirm"
+    content: str = Field(max_length=500)
+
+
+class ContactActionsBlock(BaseModel):
+    type: Literal["contact_actions"] = "contact_actions"
+    actions: list[TurnContactAction] = Field(default_factory=list)
+
+
+# Discriminated union of all block types
+RichBlock = (
+    TextBlock
+    | ChipsBlock
+    | StepperBlock
+    | DateRangeBlock
+    | CardsBlock
+    | ItineraryBlock
+    | SummaryConfirmBlock
+    | ContactActionsBlock
+)
+
+
+class TurnResultV2(BaseModel):
+    """The completed turn for the v2 (LangGraph) endpoint.
+
+    Instead of a flat ``content`` string, the agent returns a list of typed blocks
+    that the widget renders natively.  ``text_content`` is a concatenated plain-text
+    version stored in the conversation table for search and history.
+    """
+    model_config = ConfigDict(extra="ignore")
+
+    conversation_id: str
+    message_id: str
+    text_content: str  # plain-text for storage
+    blocks: list[dict[str, Any]] = Field(default_factory=list)
+    contact_actions: list[TurnContactAction] = Field(default_factory=list)
+    finish_reason: str | None = None

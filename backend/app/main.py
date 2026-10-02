@@ -29,7 +29,7 @@ from sqlalchemy import text
 
 from app import __version__
 from app.api.middleware import AccessLogMiddleware, RequestIdMiddleware
-from app.api.routers import admin, auth, catalog_admin, health, widget, widget_turn, widget_v2
+from app.api.routers import admin, auth, catalog_admin, health, widget, widget_home, widget_turn, widget_v2
 from app.config import Settings, get_settings
 from app.db.session import dispose_engine, init_engine
 from app.errors import AppError, ValidationFailed, problem_response
@@ -150,6 +150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(widget.router)
+    app.include_router(widget_home.router)
     app.include_router(widget_turn.router)
     app.include_router(widget_v2.router)
     # Gated on the tenant's own config, not a build flag, so a deployment can be
