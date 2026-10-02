@@ -1,9 +1,18 @@
-import type { Metadata } from "next";
+"use client";
 
-import { DashboardScreen } from "../../features/dashboard/screens/DashboardScreen";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 
-export const metadata: Metadata = { title: "Dashboard — Smart Agent" };
+export default function DashboardPage() {
+  const router = useRouter();
 
-export default function Page() {
-  return <DashboardScreen />;
+  useEffect(() => {
+    router.replace("/dashboard/home");
+  }, [router]);
+
+  return (
+    <main className="flex flex-1 items-center justify-center">
+      <p className="text-sm text-mute">Loading…</p>
+    </main>
+  );
 }
