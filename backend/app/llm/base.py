@@ -191,7 +191,7 @@ class LLMClient(Protocol):
 
     provider: str
 
-    def complete(
+    async def complete(
         self,
         messages: Sequence[Message],
         *,

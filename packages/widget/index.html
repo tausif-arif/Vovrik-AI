@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Agent Widget Test</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f3f4f6;
+            margin: 0;
+            padding: 40px;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 40px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        h1 {
+            color: #111827;
+            margin-top: 0;
+        }
+        p {
+            color: #4b5563;
+            line-height: 1.6;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Welcome to Namsai Tourism (Test Page)</h1>
+        <p>This is a simulated business website to test the Smart Agent widget.</p>
+        <p>You should see a chat bubble in the bottom right corner of the screen. Click it to open the agent widget.</p>
+        <p>The agent will proactively greet you and you can search for stays, places, or ask questions!</p>
+    </div>
+
+    <!-- Inject the Smart Agent Widget -->
+    <!-- The wk_live_demo is the public key for the "demo" tenant that was seeded -->
+    <script src="./widget.js" data-tenant="sk_test_abhZ1ViuL7_cnfFg6pfs4y4kyaFeUhBoL296wVg4BNp" data-api="http://localhost:8000"></script>
+</body>
+</html>

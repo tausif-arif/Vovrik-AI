@@ -822,10 +822,11 @@ async def playground_stream(
     difference is authentication: an operator session instead of a widget key, so no
     public key or origin is needed.
     """
-    from app.api.routers.widget_turn import _contact_actions, _stream_turn
+    from app.api.routers.widget_v2 import _stream_graph_turn
     from app.services import conversations as conversations_service
-    from app.services import prompts as prompts_service
-    from app.services import retrieval as retrieval_service
+    from app.agent.graph import graph
+    from app.agent.state import MemorySummary
+    from langchain_core.messages import HumanMessage, AIMessage
 
     tenant = await session.get(Tenant, claims.tenant_id)
     if tenant is None:
@@ -855,39 +856,49 @@ async def playground_stream(
     await set_tenant(session, str(tenant.id))
 
     settings_dict = tenant.settings or {}
-    passages = await retrieval_service.search(
-        session,
-        payload.message,
-        tenant_id=str(tenant.id),
-        embeddings=getattr(request.app.state, "embeddings", None),
-        vectors=getattr(request.app.state, "vectors", None),
+    
+    # We load standard conversation history
+    # LangGraph expects BaseMessage types
+    db_messages = await conversations_service.recent_messages(
+        session, await conversations_service.find_conversation(session, conversation_id)
     )
-    layers = await prompts_service.load_active_layers(
-        session, tenant.id, tenant.vertical_pack_slug
-    )
-    assembled = prompts_service.assemble(
-        history,
-        layers=layers,
-        pack_guardrails=None,
-        contact_actions=_contact_actions(settings_dict),
-        has_context=bool(passages),
-        context=retrieval_service.as_context(passages),
-    )
+    lc_messages = []
+    for msg in db_messages:
+        if msg.role == "user":
+            lc_messages.append(HumanMessage(content=msg.content))
+        elif msg.role == "assistant":
+            lc_messages.append(AIMessage(content=msg.content))
+
+    config = {
+        "configurable": {
+            "session": session,
+            "tenant_id": str(tenant.id),
+            "embeddings": getattr(request.app.state, "embeddings", None),
+            "vectors": getattr(request.app.state, "vectors", None),
+            "llm": llm,
+        }
+    }
+    
+    initial_state = {
+        "tenant_id": str(tenant.id),
+        "session_id": f"playground-{conversation_id}",
+        "tenant_config": settings_dict,
+        "messages": lc_messages,
+        "memory": MemorySummary(),
+        "tool_results": [],
+        "steps_this_turn": 0,
+        "zero_results_streak": 0,
+    }
 
     return StreamingResponse(
-        _stream_turn(
+        _stream_graph_turn(
+            graph=graph,
+            initial_state=initial_state,
+            config=config,
             llm=llm,
             session=session,
             conversation_id=conversation_id,
             tenant_id=tenant.id,
-            messages=assembled.messages,
-            contact_actions=_contact_actions(settings_dict),
-            tracer=getattr(request.app.state, "tracer", None),
-            request_id=getattr(request.state, "request_id", None),
-            user_message=payload.message,
-            session_id=f"playground-{conversation_id}",
-            passage_count=len(passages),
-            understanding=None,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},

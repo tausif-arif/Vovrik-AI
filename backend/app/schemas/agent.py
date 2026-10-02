@@ -48,7 +48,7 @@ class HardConstraints(BaseModel):
 
     entity_type: str | None = Field(
         default=None,
-        description="Catalogue entity the user is asking about, e.g. stay, restaurant.",
+        description="Catalogue entity the user is asking about, based on the tenant's domain.",
     )
     location: str | None = None
     budget_max: float | None = Field(

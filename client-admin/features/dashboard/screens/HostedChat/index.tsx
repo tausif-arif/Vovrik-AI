@@ -38,7 +38,7 @@ export function HostedChat({
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [chips, setChips] = useState<string[]>([]);
+  const [chips, setChips] = useState<{ id: string; label: string }[]>([]);
   const [isOpen, setIsOpen] = useState(variant === "inline");
   const logRef = useRef<HTMLDivElement>(null);
 
@@ -300,12 +300,12 @@ export function HostedChat({
         <div className="mt-3 flex flex-wrap gap-2">
           {chips.map((chip) => (
             <button
-              key={chip}
+              key={chip.id || chip.label}
               type="button"
-              onClick={() => setInput(chip)}
+              onClick={() => setInput(chip.label)}
               className="rounded-full border border-hairline px-3 py-1 text-xs text-mute transition hover:border-ink hover:text-ink bg-canvas hover:shadow-level-2"
             >
-              {chip}
+              {chip.label}
             </button>
           ))}
         </div>

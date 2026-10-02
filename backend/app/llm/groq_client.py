@@ -60,7 +60,7 @@ class GroqClient:
 
     # -- non-streaming ------------------------------------------------------
 
-    def complete(
+    async def complete(
         self,
         messages: Sequence[Message],
         *,
@@ -96,7 +96,7 @@ class GroqClient:
             # often answers in prose and never calls anything.
             payload["tool_choice"] = "auto"
 
-        body, latency_ms = self._post(payload)
+        body, latency_ms = await self._post(payload)
         choice = (body.get("choices") or [{}])[0]
         message = choice.get("message") or {}
 
@@ -163,7 +163,7 @@ class GroqClient:
 
     # -- transport ---------------------------------------------------------
 
-    def _post(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    async def _post(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """POST with retries on the failures worth retrying.
 
         Returns the body and the latency of the attempt that succeeded, not the sum
@@ -174,7 +174,7 @@ class GroqClient:
         for attempt in range(self._max_retries + 1):
             timer = Timer()
             try:
-                response = self._client.post("/chat/completions", json=payload)
+                response = await self._client.post("/chat/completions", json=payload)
             except httpx.TimeoutException as exc:
                 last_error = LLMUnavailable("groq request timed out")
                 if attempt < self._max_retries:

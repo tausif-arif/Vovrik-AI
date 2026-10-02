@@ -6,7 +6,7 @@ Two differences are load-bearing rather than cosmetic.
 1. `system_instruction` is a separate field, not a message with role `system`.
    Putting the system prompt in the messages array works and is quietly worse:
    it consumes the turn budget and can be reordered by the model.
-2. Gemini has its own safety filter, which can block or soften a legitimate travel
+2. Gemini has its own safety filter, which can block or soften a legitimate query
    or medical answer on its own. `safety_settings` below relaxes only the categories
    that cause false refusals for this product's content (a hospital name, a
    procedure) and leaves harassment and hate-speech blocking alone. Turning all of

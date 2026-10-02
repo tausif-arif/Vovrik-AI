@@ -190,7 +190,7 @@ class StreamEvent(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    event: Literal["delta", "done", "contact_actions", "error"]
+    event: Literal["status", "delta", "done", "cards", "contact_actions", "error"]
     data: dict[str, Any] = Field(default_factory=dict)
 
     def to_sse(self) -> str:

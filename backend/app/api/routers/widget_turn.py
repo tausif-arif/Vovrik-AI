@@ -467,6 +467,7 @@ async def _record_content_gap(
     conversation_id: uuid.UUID,
     query: str,
     passages: list[retrieval.Passage],
+    intent: str | None = None,
 ) -> None:
     """Record a question the tenant's content could not answer.
 
@@ -501,6 +502,7 @@ async def _record_content_gap(
                 conversation_id=conversation_id,
                 normalized_query=normalised[:2000],
                 query_hash=query_hash,
+                intent=intent,
                 asked_question=True,
                 occurrences=1,
                 last_seen_at=now,

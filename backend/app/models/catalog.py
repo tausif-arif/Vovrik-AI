@@ -73,7 +73,7 @@ class Tag(Base):
 
 
 class CatalogItem(TimestampMixin, Base):
-    """A stay, a place, a restaurant, a product, a doctor. One table, all packs.
+    """A unified catalog item across domains. One table, all packs.
 
     Price and availability state are set by the backend from the tenant's data
     source. The model can never write them.

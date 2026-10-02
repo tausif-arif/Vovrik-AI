@@ -320,8 +320,7 @@ function GapsTab(props: TabProps<ContentGap>) {
             <Card key={row.id} soft>
               <div className="flex items-start justify-between gap-4">
                 <p className="text-base text-ink">{row.query}</p>
-                {/* Sorted by occurrence count on the server: a question asked 50
-                    times is a bigger content problem than one asked once. */}
+                {/* Sorted by occurrence count on the server */}
                 <span className="shrink-0 rounded-full bg-link-bg-soft px-3 py-1 text-sm text-link-deep">
                   {row.occurrences}×
                 </span>
@@ -329,6 +328,23 @@ function GapsTab(props: TabProps<ContentGap>) {
               <p className="mt-2 text-sm text-mute">
                 Last asked {formatDate(row.last_seen_at)}
               </p>
+              
+              {/* Dynamic recommendation based on simple heuristic */}
+              <div className="mt-4 pt-4 border-t border-hairline flex items-center justify-between">
+                <p className="text-sm font-medium text-ink">
+                  <span className="text-primary mr-2">💡 Suggestion:</span>
+                  {(row.query.toLowerCase().includes("cost") || row.query.toLowerCase().includes("price") || row.query.toLowerCase().includes("how much")) 
+                    ? "Add pricing information to your Catalog."
+                    : (row.query.toLowerCase().includes("hour") || row.query.toLowerCase().includes("open") || row.query.toLowerCase().includes("when"))
+                    ? "Create a Knowledge document with your visiting hours."
+                    : "Add this topic to your Knowledge base."}
+                </p>
+                <Button size="sm" variant="secondary" onClick={() => window.location.hash = "#knowledge"}>
+                  {(row.query.toLowerCase().includes("cost") || row.query.toLowerCase().includes("price") || row.query.toLowerCase().includes("how much")) 
+                    ? "+ Update Catalog"
+                    : "+ Add Knowledge"}
+                </Button>
+              </div>
             </Card>
           ))}
         </div>

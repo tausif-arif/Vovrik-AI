@@ -185,7 +185,7 @@ class LLMRouter:
             return self.model_for(tier)
         return self.settings.llm_fallback_model or self.model_for(tier)
 
-    def complete(
+    async def complete(
         self,
         messages: Sequence[Message],
         *,
@@ -212,7 +212,7 @@ class LLMRouter:
         last_error: Exception | None = None
         for client, model, used_fallback in plan:
             try:
-                result = client.complete(
+                result = await client.complete(
                     messages,
                     model=model,
                     tier=tier,

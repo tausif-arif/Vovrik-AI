@@ -31,6 +31,13 @@ export function SignInScreen() {
     if (ok) router.push("/dashboard");
   }
 
+  async function handleDemoLogin() {
+    setEmail("demo@example.com");
+    setPassword("demo123456");
+    const ok = await submit("demo@example.com", "demo123456");
+    if (ok) router.push("/dashboard");
+  }
+
   return (
     <main className="flex flex-1 flex-col items-center justify-center px-4 py-16">
       <div className="w-full max-w-md">
@@ -74,6 +81,10 @@ export function SignInScreen() {
 
           <Button type="submit" size="pill" loading={submitting} className="w-full">
             {submitting ? "Logging in" : "Log in"}
+          </Button>
+
+          <Button type="button" variant="outline" size="pill" onClick={handleDemoLogin} disabled={submitting} className="w-full">
+            Demo 1-Click Login
           </Button>
 
           <p className="text-center text-sm text-body">

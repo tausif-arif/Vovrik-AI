@@ -200,21 +200,23 @@ function AddItemForm({ onSaved, onCancel, onError }: AddFormProps) {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1">
           <span className="text-xs font-medium text-mute">Type</span>
-          <select
+          <input
+            list="entity-types"
             className="h-9 rounded-sm border border-hairline bg-canvas px-2 text-sm"
             value={draft.entity_type}
             onChange={(e) => set("entity_type", e.target.value)}
-          >
+          />
+          <datalist id="entity-types">
             {ENTITY_TYPES.map((t) => (
-              <option key={t} value={t}>{t}</option>
+              <option key={t} value={t} />
             ))}
-          </select>
+          </datalist>
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs font-medium text-mute">Name *</span>
           <input
             className="h-9 rounded-sm border border-hairline bg-canvas px-3 text-sm"
-            placeholder="e.g. River View Suite"
+            placeholder="e.g. Product, Service, or Suite"
             value={draft.name}
             onChange={(e) => set("name", e.target.value)}
           />
@@ -264,7 +266,7 @@ function AddItemForm({ onSaved, onCancel, onError }: AddFormProps) {
         <span className="text-xs font-medium text-mute">Tags (comma-separated)</span>
         <input
           className="h-9 rounded-sm border border-hairline bg-canvas px-3 text-sm"
-          placeholder="e.g. riverside, veg_only, family_friendly"
+          placeholder="e.g. premium, discount, urgent, delivery"
           value={(draft.tags ?? []).join(", ")}
           onChange={(e) =>
             set("tags", e.target.value.split(",").map((t) => t.trim()).filter(Boolean))

@@ -64,7 +64,7 @@ class DomainProfile(TimestampMixin, Base):
     """The tenant's own words about their business.
 
     This is what turns "a tourism assistant" into "an assistant for a specific
-    city travel site". version + published_at give us rollback.
+    company website". version + published_at give us rollback.
     """
 
     __tablename__ = "domain_profile"

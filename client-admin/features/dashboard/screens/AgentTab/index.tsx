@@ -49,7 +49,7 @@ function toDraft(config: AgentConfig): Draft {
     tone: s.tone ?? "",
     // Chips are stored as an array; edited as one-per-line because that is how people
     // paste a list from a spreadsheet.
-    chips: (s.chips ?? []).join("\n"),
+    chips: (s.chips ?? []).map((chip: any) => typeof chip === "string" ? chip : chip.label).join("\n"),
     actions: s.actions ?? [],
   };
 }
@@ -97,7 +97,8 @@ export function AgentTab({
         .split("\n")
         .map((chip) => chip.trim())
         .filter(Boolean)
-        .slice(0, 12),
+        .slice(0, 12)
+        .map((label, idx) => ({ id: `c${idx}`, label, kind: "suggestion" })) as any,
       actions: draft.actions.filter((action) => action.label.trim() && action.value.trim()),
     };
 
