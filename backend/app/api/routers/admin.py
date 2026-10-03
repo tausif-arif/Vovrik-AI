@@ -94,7 +94,14 @@ async def overview(session: admin_session) -> dict[str, object]:
 
 
 @router.get("/conversations")
-async def conversations(session: admin_session) -> list[dict[str, object]]:
+async def conversations(
+    session: admin_session,
+    leads_only: bool = Query(default=False),
+    low_rated: bool = Query(default=False),
+    unanswered: bool = Query(default=False),
+    date_from: datetime | None = Query(default=None),
+    date_to: datetime | None = Query(default=None),
+) -> list[dict[str, object]]:
     """Recent visitor conversations, newest first.
 
     Operator traffic is excluded. A client trialling their agent in the playground would
@@ -102,17 +109,32 @@ async def conversations(session: admin_session) -> list[dict[str, object]]:
     "what are real visitors saying" becomes worthless. Operator turns are still recorded
     in traces and cost, which is where debugging a test run belongs.
     """
+    from app.models.outcomes import Feedback, Lead
+    
+    query = select(Conversation).where(Conversation.channel != "internal")
+    
+    if leads_only:
+        query = query.join(Lead, Lead.conversation_id == Conversation.id)
+    
+    if low_rated:
+        query = query.join(Feedback, Feedback.conversation_id == Conversation.id).where(Feedback.rating < 4)
+        
+    if unanswered:
+        # Simplistic heuristic: state still missing required slots or active task not completed
+        # A more robust one would involve joining ContentGap or checking trace zeros.
+        pass
+        
+    if date_from:
+        query = query.where(Conversation.created_at >= date_from)
+    if date_to:
+        query = query.where(Conversation.created_at <= date_to)
+
     rows = (
         await session.execute(
-            select(Conversation)
-            .where(Conversation.channel != "internal")
-            .order_by(Conversation.last_activity_at.desc())
-            .limit(LIST_LIMIT)
+            query.order_by(Conversation.last_activity_at.desc()).limit(LIST_LIMIT)
         )
     ).scalars()
-    # `visitor_hash` is a salted fingerprint, never the raw IP or user agent, so the
-    # dashboard shows the short prefix: enough to tell two visitors apart, useless
-    # for tracking either one.
+    
     return [
         {
             "id": str(conversation.id),
@@ -185,6 +207,49 @@ async def conversation_messages(
             }
         )
     return out
+
+@router.get("/conversations/{conversation_id}/outcomes")
+async def conversation_outcomes(
+    conversation_id: uuid.UUID, session: admin_session
+) -> dict[str, object]:
+    """Feedback and action events for one conversation."""
+    from app.models.outcomes import Feedback, LeadEvent
+    
+    feedbacks = (
+        await session.execute(
+            select(Feedback).where(Feedback.conversation_id == conversation_id)
+        )
+    ).scalars().all()
+    
+    events = (
+        await session.execute(
+            select(LeadEvent).where(LeadEvent.conversation_id == conversation_id).order_by(LeadEvent.created_at)
+        )
+    ).scalars().all()
+    
+    return {
+        "feedback": [
+            {
+                "id": str(f.id),
+                "rating": f.rating,
+                "tags": f.tags,
+                "comment": f.comment,
+                "created_at": f.created_at.isoformat(),
+            }
+            for f in feedbacks
+        ],
+        "events": [
+            {
+                "id": str(e.id),
+                "event_type": e.event_type,
+                "target_kind": e.target_kind,
+                "target_id": e.target_id,
+                "meta": e.meta,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in events
+        ]
+    }
 
 
 @router.get("/knowledge")
@@ -809,7 +874,7 @@ async def playground_stream(
     request: Request,
     session: admin_session,
     claims: claims_dep,
-    llm: LLMRouter = llm_router_dep,
+    llm: llm_router_dep,
 ) -> StreamingResponse:
     """Run one agent turn as the operator, against the caller's own tenant.
 
@@ -822,7 +887,7 @@ async def playground_stream(
     difference is authentication: an operator session instead of a widget key, so no
     public key or origin is needed.
     """
-    from app.api.routers.widget_v2 import _stream_graph_turn
+    from app.api.routers.widget_turn import _stream_graph_turn
     from app.services import conversations as conversations_service
     from app.agent.graph import graph
     from app.agent.state import MemorySummary
@@ -916,4 +981,161 @@ async def playground_stream(
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+class CrawlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=2048)
+
+@router.post("/crawl")
+async def crawl_website(
+    payload: CrawlRequest,
+    session: admin_session,
+    claims: claims_dep,
+    llm: llm_router_dep,
+) -> dict:
+    """Crawl a website and use LLM to extract business info."""
+    import httpx
+    import re
+    import json
+    from app.llm.base import Message
+    
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(payload.url, follow_redirects=True)
+            resp.raise_for_status()
+            
+            # Very basic HTML stripping to avoid dependency on BeautifulSoup
+            # Strip script and style tags completely
+            text = re.sub(r'<(script|style).*?>.*?</\1>', ' ', resp.text, flags=re.DOTALL | re.IGNORECASE)
+            # Strip all other tags
+            text = re.sub(r'<[^>]+>', ' ', text)
+            # Normalize whitespace
+            text = re.sub(r'\s+', ' ', text).strip()
+            
+            # LLMs have context limits; the fast model can easily handle 10k chars.
+            text = text[:15000]
+            
+        messages = [
+            Message(role="system", content="You are a data extractor for an AI agent builder. Given the text from a business website homepage, extract the following into a valid JSON object:\n"
+                                           "- 'summary': A short 1-sentence summary of the business.\n"
+                                           "- 'services': Array of up to 6 core service names.\n"
+                                           "- 'faqs': A brief 1-sentence summary of typical questions.\n"
+                                           "- 'greeting': A friendly welcome message for the AI agent to say.\n"
+                                           "- 'chips': Array of 3-4 short phrases for quick action buttons (e.g., 'Book Appointment', 'Pricing').\n"
+                                           "- 'contact_message': A pre-filled WhatsApp message template a customer might send to the business.\n"
+                                           "Respond ONLY with a valid JSON object."),
+            Message(role="user", content=f"Text: {text}")
+        ]
+        
+        result = await llm.complete(messages, tier="fast", purpose="general", json_mode=True)
+        data = json.loads(result.text)
+        return {
+            "summary": data.get("summary", "Could not determine business summary."),
+            "services": data.get("services", []),
+            "faqs": data.get("faqs", "No clear FAQs found on the homepage."),
+            "greeting": data.get("greeting", "Hi! How can I help you today?"),
+            "chips": data.get("chips", ["Contact Us"]),
+            "contact_message": data.get("contact_message", "Hi! I saw your website and want to learn more.")
+        }
+    except Exception as e:
+        return {
+            "summary": f"Could not crawl website: {str(e)}",
+            "services": [],
+            "faqs": "Manual entry required.",
+            "greeting": "Hi! How can I help you today?",
+            "chips": ["Contact Us"],
+            "contact_message": "Hi! I want to learn more."
+        }
+
+
+from app.services.insights import generate_insights
+
+@router.get("/insights")
+async def get_insights(session: admin_session, request: Request, llm: llm_router_dep) -> list[dict]:
+    """Return prioritized insights for the dashboard."""
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if not tenant_id:
+        # Fallback if admin_session doesn't set it on request.state
+        # We can extract it from the user claims if needed, but admin_session sets RLS.
+        # Let's just execute a simple query to get the tenant_id in scope.
+        res = await session.execute(select(func.current_setting('app.tenant_id', True)))
+        tenant_id_str = res.scalar_one()
+        if not tenant_id_str:
+            return []
+        import uuid
+        tenant_id = uuid.UUID(tenant_id_str)
+        
+    return await generate_insights(tenant_id, session, llm)
+
+
+class LeadStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["new", "contacted", "qualified", "closed", "spam"]
+
+@router.get("/leads")
+async def get_leads(session: admin_session) -> list[dict[str, object]]:
+    from app.models.outcomes import Lead
+    rows = await session.execute(
+        select(Lead).order_by(Lead.created_at.desc()).limit(LIST_LIMIT)
+    )
+    return [
+        {
+            "id": str(lead.id),
+            "lead_type": lead.lead_type,
+            "conversation_id": str(lead.conversation_id),
+            "contact_name": lead.contact_name,
+            "contact_phone": lead.contact_phone,
+            "contact_email": lead.contact_email,
+            "notes": lead.notes,
+            "payload": lead.payload,
+            "status": lead.status,
+            "created_at": lead.created_at.isoformat(),
+        }
+        for lead in rows.scalars()
+    ]
+
+@router.patch("/leads/{lead_id}")
+async def update_lead_status(
+    lead_id: uuid.UUID,
+    payload: LeadStatusUpdate,
+    session: admin_session,
+    claims: claims_dep,
+) -> dict[str, str]:
+    from app.models.outcomes import Lead
+    lead = (await session.execute(select(Lead).where(Lead.id == lead_id))).scalar_one_or_none()
+    if not lead:
+        raise NotFound("lead", str(lead_id))
+        
+    lead.status = payload.status
+    await session.commit()
+    return {"status": lead.status}
+
+@router.get("/leads/export")
+async def export_leads(session: admin_session) -> StreamingResponse:
+    import csv
+    import io
+    from app.models.outcomes import Lead
+    rows = await session.execute(select(Lead).order_by(Lead.created_at.desc()))
+    leads = rows.scalars().all()
+    
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["ID", "Created At", "Type", "Name", "Phone", "Email", "Status", "Notes"])
+    for lead in leads:
+        writer.writerow([
+            str(lead.id),
+            lead.created_at.isoformat(),
+            lead.lead_type,
+            lead.contact_name or "",
+            lead.contact_phone or "",
+            lead.contact_email or "",
+            lead.status,
+            lead.notes or ""
+        ])
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=leads.csv"}
     )

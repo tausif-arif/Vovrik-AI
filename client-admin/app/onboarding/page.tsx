@@ -1,4 +1,4 @@
-import OnboardingWizard from "../../../features/dashboard/components/OnboardingWizard";
+import OnboardingWizard from "../../features/dashboard/components/OnboardingWizard";
 
 export default function OnboardingPage() {
   return (

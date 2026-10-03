@@ -12,13 +12,13 @@ import { useSession } from "../features/auth/hooks/useSession";
 
 export default function Home() {
   const router = useRouter();
-  const { user, initialising } = useSession();
+  const { user } = useSession();
 
   useEffect(() => {
     // Wait for the boot refresh, or a signed-in user is bounced to /login on a
     // cold load before their session has had a chance to restore.
-    if (!initialising) router.replace(user ? "/dashboard" : "/login");
-  }, [initialising, user, router]);
+    router.replace(user ? "/dashboard" : "/login");
+  }, [user, router]);
 
   return (
     <main className="flex flex-1 items-center justify-center">

@@ -282,4 +282,4 @@ def get_llm_router(request: Request) -> LLMRouter:
     return router
 
 
-llm_router_dep = Depends(get_llm_router)
+llm_router_dep = Annotated[LLMRouter, Depends(get_llm_router)]

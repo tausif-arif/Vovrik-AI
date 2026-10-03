@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Search, X, ArrowDown, ArrowUp, Enter } from "lucide-react";
+import { Search, X, ArrowDown, ArrowUp, CornerDownLeft, MessageSquare, BookOpen, Palette, Settings, TestTube } from "lucide-react";
 
 interface Command {
   id: string;

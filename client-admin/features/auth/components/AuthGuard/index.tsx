@@ -9,20 +9,27 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
 
+  if (pathname === "/preview") {
+    return <>{children}</>;
+  }
+
   useEffect(() => {
+    const isUnauthRoute = pathname === "/login" || pathname === "/signup" || pathname === "/" || pathname === "/preview";
+    
     if (!user || !token) {
-      if (!pathname?.startsWith("/auth")) {
-        router.replace("/auth/login");
+      if (!isUnauthRoute) {
+        router.replace("/login");
       }
     } else {
-      if (pathname?.startsWith("/auth")) {
+      if (isUnauthRoute && pathname !== "/preview") {
         router.replace("/dashboard/conversations");
       }
     }
   }, [user, token, pathname, router]);
 
+  const isUnauthRoute = pathname === "/login" || pathname === "/signup" || pathname === "/" || pathname === "/preview";
   if (!user || !token) {
-    if (!pathname?.startsWith("/auth")) {
+    if (!isUnauthRoute) {
       return null;
     }
   }

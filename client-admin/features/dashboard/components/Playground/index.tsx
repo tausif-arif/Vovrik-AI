@@ -1,12 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { X, Send, Loader2 } from "lucide-react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { useEffect, useState, useRef } from "react";
+import { fetchApi } from "../../../../lib/api";
 
-interface Message {
-  role: "user" | "assistant";
-  content: string;
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      "smart-agent-widget": React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement> & {
+        "data-tenant"?: string;
+        "data-api"?: string;
+        "data-inline"?: string;
+      }, HTMLElement>;
+    }
+  }
 }
 
 interface PlaygroundProps {
@@ -15,151 +21,83 @@ interface PlaygroundProps {
 }
 
 export default function Playground({ isOpen, onClose }: PlaygroundProps) {
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const [apiKey, setApiKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const widgetContainerRef = useRef<HTMLDivElement>(null);
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
+  useEffect(() => {
+    let mounted = true;
+    async function loadKey() {
+      try {
+        const keys = await fetchApi("/admin/api-keys");
+        let fullKey = localStorage.getItem("sa_playground_key");
 
-    const userMessage: Message = { role: "user", content: input };
-    setMessages([...messages, userMessage]);
-    setInput("");
-    setIsLoading(true);
+        if (fullKey) {
+          const prefix = fullKey.split("_")[2];
+          const isActive = keys.some((k: any) => k.prefix === prefix && k.is_active);
+          if (!isActive) fullKey = null;
+        }
 
-    // TODO: Replace with actual API call
-    setTimeout(() => {
-      const assistantMessage: Message = {
-        role: "assistant",
-        content: "This is a test response from the playground.",
-      };
-      setMessages((prev) => [...prev, assistantMessage]);
-      setIsLoading(false);
-    }, 1000);
-  };
+        if (!fullKey) {
+          const newKey = await fetchApi("/admin/api-keys", {
+            method: "POST",
+            body: JSON.stringify({ label: "Playground Key", key_type: "widget_public" })
+          });
+          fullKey = newKey.key;
+          localStorage.setItem("sa_playground_key", fullKey!);
+        }
+        
+        if (mounted) setApiKey(fullKey);
+      } catch (e: any) {
+        if (mounted) setError(e.message || "Failed to load widget key");
+      }
+    }
+    
+    if (isOpen && !apiKey) {
+      loadKey();
+    }
+    
+    return () => { mounted = false; };
+  }, [isOpen, apiKey]);
 
-  const suggestedQuestions = [
-    "What services do you offer?",
-    "How can I contact you?",
-    "What are your hours?",
-    "Tell me about your pricing",
-    "Do you have a catalog?",
-  ];
+  useEffect(() => {
+    // Inject the widget script if it's not already there
+    if (isOpen && apiKey && !document.querySelector('script[src="/widget.js"]')) {
+      const script = document.createElement("script");
+      script.src = "/widget.js";
+      script.async = true;
+      document.body.appendChild(script);
+    }
+  }, [isOpen, apiKey]);
+
+  // When playground closes, we could theoretically destroy the widget, but the web component
+  // encapsulate its state. The easiest way is to just hide it or completely remove it.
+  if (!isOpen) return null;
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={onClose}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-ink/20 backdrop-blur-sm" />
-        <Dialog.Content className="fixed right-0 top-0 h-full w-[480px] bg-canvas shadow-2xl">
-          <div className="flex h-full flex-col">
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-hairline p-lg">
-              <div>
-                <Dialog.Title className="text-lg font-semibold text-ink">
-                  Playground
-                </Dialog.Title>
-                <Dialog.Description className="mt-xs text-sm text-body">
-                  Test your agent with sample questions
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <button className="rounded-sm p-xs text-mute hover:bg-canvas-soft hover:text-ink">
-                  <X className="h-5 w-5" />
-                </button>
-              </Dialog.Close>
-            </div>
+    <>
+      {/* Semi-transparent overlay to indicate playground mode in admin */}
+      <div className="fixed inset-0 bg-ink/10 backdrop-blur-[1px] z-[9999]" onClick={onClose} />
+      
+      {/* Help text */}
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-ink text-white px-xl py-sm rounded-full shadow-2xl z-[10000] flex items-center gap-md">
+        <span className="font-semibold text-sm">Playground Mode</span>
+        <span className="text-sm opacity-80 border-l border-white/20 pl-md">Click anywhere outside the widget to close</span>
+      </div>
 
-            {/* Suggested Questions */}
-            {messages.length === 0 && (
-              <div className="border-b border-hairline bg-canvas-soft p-md">
-                <p className="text-xs font-medium text-mute">TRY ASKING:</p>
-                <div className="mt-sm flex flex-wrap gap-xs">
-                  {suggestedQuestions.map((q, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => setInput(q)}
-                      className="rounded-pill border border-hairline bg-canvas px-sm py-xxs text-xs text-body hover:border-ink hover:bg-canvas-soft"
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Messages */}
-            <div className="flex-1 overflow-y-auto p-lg">
-              {messages.length === 0 ? (
-                <div className="flex h-full items-center justify-center text-center">
-                  <div>
-                    <p className="text-sm text-mute">No messages yet</p>
-                    <p className="mt-xs text-xs text-mute">
-                      Type a question or use a suggested prompt above
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-md">
-                  {messages.map((msg, idx) => (
-                    <div
-                      key={idx}
-                      className={`flex ${
-                        msg.role === "user" ? "justify-end" : "justify-start"
-                      }`}
-                    >
-                      <div
-                        className={`max-w-[80%] rounded-lg p-md ${
-                          msg.role === "user"
-                            ? "bg-link text-white"
-                            : "bg-canvas-soft text-ink"
-                        }`}
-                      >
-                        <p className="text-sm">{msg.content}</p>
-                      </div>
-                    </div>
-                  ))}
-                  {isLoading && (
-                    <div className="flex justify-start">
-                      <div className="rounded-lg bg-canvas-soft p-md">
-                        <Loader2 className="h-4 w-4 animate-spin text-mute" />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Input */}
-            <div className="border-t border-hairline bg-canvas p-md">
-              <div className="flex gap-sm">
-                <input
-                  type="text"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleSend()}
-                  placeholder="Type your question..."
-                  className="flex-1 rounded-pill border border-hairline bg-canvas px-md py-xs text-sm text-ink placeholder:text-mute focus:border-ink focus:outline-none"
-                />
-                <button
-                  onClick={handleSend}
-                  disabled={!input.trim() || isLoading}
-                  className="rounded-pill bg-ink px-md py-xs text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </div>
-              {messages.length > 0 && (
-                <button
-                  onClick={() => setMessages([])}
-                  className="mt-sm text-xs text-mute hover:text-ink"
-                >
-                  Clear conversation
-                </button>
-              )}
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      {error ? (
+        <div className="fixed bottom-lg right-lg bg-error text-white p-lg rounded-lg shadow-xl z-[10000]">
+          {error}
+        </div>
+      ) : apiKey ? (
+        <div ref={widgetContainerRef}>
+          {/* @ts-ignore */}
+               <smart-agent-widget 
+            data-tenant={apiKey}
+            data-api=""
+          />
+        </div>
+      ) : null}
+    </>
   );
 }

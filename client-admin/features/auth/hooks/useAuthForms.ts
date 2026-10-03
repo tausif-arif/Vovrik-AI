@@ -26,7 +26,7 @@ export function suggestSlug(tenantName: string): string {
 }
 
 export function useSignupForm() {
-  const { signIn } = useSession();
+  const { setSession } = useSession();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -50,7 +50,7 @@ export function useSignupForm() {
     setSubmitting(true);
     try {
       const session = await signup(input);
-      signIn(session.access_token, session.user);
+      setSession(session.user as any, session.access_token);
       return true;
     } catch (caught) {
       if (caught instanceof ApiError) {
@@ -69,7 +69,7 @@ export function useSignupForm() {
 }
 
 export function useLoginForm() {
-  const { signIn } = useSession();
+  const { setSession } = useSession();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,7 +79,7 @@ export function useLoginForm() {
     setSubmitting(true);
     try {
       const session = await login(email, password);
-      signIn(session.access_token, session.user);
+      setSession(session.user as any, session.access_token);
       return true;
     } catch (caught) {
       // The backend returns one message for both "no such user" and "wrong password",

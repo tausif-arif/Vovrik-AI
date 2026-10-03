@@ -160,7 +160,7 @@ class TurnContactAction(BaseModel):
 
     id: str = Field(max_length=64)
     label: str = Field(max_length=120)
-    kind: Literal["phone", "email", "form", "link"] = "link"
+    kind: Literal["phone", "email", "form", "link", "whatsapp"] = "link"
     value: str = Field(default="", max_length=2048)
 
 

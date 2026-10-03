@@ -1,5 +1,4 @@
 @import "tailwindcss";
-
 /*
   Design tokens.
   Source of truth: DESIGN.md. Tailwind v4 reads `@theme` and generates utilities from
@@ -71,11 +70,44 @@
   --color-primary: var(--ink);
   --color-on-primary: var(--canvas);
 
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-geist-sans), Inter, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 
-  /* Radius scale. The 100px `pill` is the marketing CTA shape; `sm` 6px is the in-app
-     nav/form radius. DESIGN.md says never mix the two scales on one screen. */
+  /* Text styles */
+  --text-display-xl: 48px;
+  --text-display-xl--line-height: 48px;
+  --text-display-xl--letter-spacing: -2.4px;
+  --text-display-xl--font-weight: 600;
+
+  --text-display-lg: 32px;
+  --text-display-lg--line-height: 40px;
+  --text-display-lg--letter-spacing: -1.28px;
+  --text-display-lg--font-weight: 600;
+
+  --text-display-md: 24px;
+  --text-display-md--line-height: 32px;
+  --text-display-md--letter-spacing: -0.96px;
+  --text-display-md--font-weight: 600;
+
+  --text-display-sm: 20px;
+  --text-display-sm--line-height: 28px;
+  --text-display-sm--letter-spacing: -0.6px;
+  --text-display-sm--font-weight: 600;
+
+  /* Custom Spacing */
+  --spacing-xxs: 4px;
+  --spacing-xs: 8px;
+  --spacing-sm: 12px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+  --spacing-2xl: 40px;
+  --spacing-3xl: 48px;
+  --spacing-4xl: 64px;
+  --spacing-5xl: 96px;
+
+  /* Custom Radius */
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
@@ -83,17 +115,12 @@
   --radius-pill-sm: 64px;
   --radius-pill: 100px;
 
-  /* Stacked elevation. Every shadow includes an inset hairline so the card edge
-     stays crisp — a single heavy drop is explicitly off-brand. */
+  /* Stacked elevation */
   --shadow-inset-hairline: 0 0 0 1px rgb(0 0 0 / 0.08);
-  --shadow-level-2: 0 1px 1px rgb(0 0 0 / 0.02), 0 2px 2px rgb(0 0 0 / 0.04),
-    inset 0 0 0 1px rgb(0 0 0 / 0.08);
-  --shadow-level-3: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 8px -8px rgb(0 0 0 / 0.04),
-    inset 0 0 0 1px rgb(0 0 0 / 0.08);
-  --shadow-level-4: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.04),
-    inset 0 0 0 1px rgb(0 0 0 / 0.08);
-  --shadow-level-5: 0 1px 1px rgb(0 0 0 / 0.02), 0 8px 16px -4px rgb(0 0 0 / 0.04),
-    0 24px 32px -8px rgb(0 0 0 / 0.06), inset 0 0 0 1px rgb(0 0 0 / 0.08);
+  --shadow-level-2: 0 1px 1px rgb(0 0 0 / 0.02), 0 2px 2px rgb(0 0 0 / 0.04), inset 0 0 0 1px rgb(0 0 0 / 0.08);
+  --shadow-level-3: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 8px -8px rgb(0 0 0 / 0.04), inset 0 0 0 1px rgb(0 0 0 / 0.08);
+  --shadow-level-4: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.04), inset 0 0 0 1px rgb(0 0 0 / 0.08);
+  --shadow-level-5: 0 1px 1px rgb(0 0 0 / 0.02), 0 8px 16px -4px rgb(0 0 0 / 0.04), 0 24px 32px -8px rgb(0 0 0 / 0.06), inset 0 0 0 1px rgb(0 0 0 / 0.08);
 }
 
 ::selection {
@@ -152,4 +179,16 @@ body {
   font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   line-height: 16px;
+}
+
+@layer utilities {
+  .max-w-xs { max-width: 20rem !important; }
+  .max-w-sm { max-width: 24rem !important; }
+  .max-w-md { max-width: 28rem !important; }
+  .max-w-lg { max-width: 32rem !important; }
+  .max-w-xl { max-width: 36rem !important; }
+  .max-w-2xl { max-width: 42rem !important; }
+  .max-w-3xl { max-width: 48rem !important; }
+  .max-w-4xl { max-width: 56rem !important; }
+  .max-w-5xl { max-width: 64rem !important; }
 }

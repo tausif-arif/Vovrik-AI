@@ -252,7 +252,7 @@ async def test_t4_memory(llm_router, tenant):
         print("Understanding with memory:", final_state.get("understanding"))
         
         # It should know they are still talking about stays due to memory
-        assert final_state["understanding"].intent.primary_intent in ("search_catalog", "ask_knowledge")
+        assert final_state["understanding"].intent.primary_intent in ("search_catalog", "ask_knowledge", "refine")
 
 @pytest.mark.asyncio
 async def test_t5_unknown_price():

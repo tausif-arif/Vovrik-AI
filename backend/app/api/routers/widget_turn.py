@@ -57,6 +57,12 @@ from app.schemas.widget import (
     TurnResult,
 )
 from app.services import conversations, prompts, retrieval, trace_recorder
+
+from app.agent.graph import graph
+from app.agent.state import AgentState, MemorySummary
+from langchain_core.messages import HumanMessage, AIMessage
+from app.models.catalog import CatalogItem as CatalogItemModel
+from app.schemas.widget import TurnResultV2
 from app.services.tenants import ResolvedWidgetTenant
 from app.services.widget_sessions import WidgetSession, hash_visitor
 
@@ -76,7 +82,271 @@ DEFAULT_CONTACT_ACTIONS: list[dict[str, str]] = [
 CHARS_PER_TOKEN = 4
 
 
+
 @router.post("/widget/stream", dependencies=[Depends(limit_per_ip)])
+async def stream_turn(
+    request: Request,
+    payload: ChatRequest,
+    resolved: widget_tenant_dep,
+    widget_session: widget_session_dep,
+    session: bypass_session_dep,
+    settings: settings_dep,
+    llm: llm_router_dep,
+) -> StreamingResponse:
+    """Run one turn and stream the answer via LangGraph."""
+    tenant = resolved.tenant
+    tenant_settings = tenant.settings or {}
+    _check_message_length(payload.message, tenant_settings)
+
+    await _check_session_rate_limit(request, widget_session, resolved, settings)
+    await conversations.require_budget(session, tenant.id, settings)
+
+    conversation = await conversations.open_conversation(session, tenant, widget_session)
+    await conversations.append_message(session, conversation, "user", payload.message)
+
+    db_messages = await conversations.recent_messages(session, conversation)
+    lc_messages = []
+    for msg in db_messages:
+        if msg.role == "user":
+            lc_messages.append(HumanMessage(content=msg.content))
+        elif msg.role == "assistant":
+            lc_messages.append(AIMessage(content=msg.content))
+
+    conv_state = conversation.state or {}
+    task_state = conv_state.get("task_state", {})
+
+    await session.commit()
+    await set_tenant(session, str(tenant.id))
+
+    config = {
+        "configurable": {
+            "session": session,
+            "tenant_id": str(tenant.id),
+            "tenant_config": tenant_settings,
+            "embeddings": getattr(request.app.state, "embeddings", None),
+            "vectors": getattr(request.app.state, "vectors", None),
+            "llm": llm,
+        }
+    }
+
+    initial_state = {
+        "tenant_id": str(tenant.id),
+        "session_id": str(widget_session.session_id),
+        "tenant_config": tenant_settings,
+        "messages": lc_messages,
+        "memory": MemorySummary(),
+        "understanding": None,
+        "tool_results": [],
+        "active_task": task_state.get("active_task"),
+        "slot_state": task_state.get("slot_state", {}),
+        "last_question": task_state.get("last_question"),
+        "last_slot_asked": task_state.get("last_slot_asked"),
+        "blocks": [],
+        "skip_generate": False,
+        "final_response": None,
+        "contact_actions": [],
+        "steps_this_turn": 0,
+        "zero_results_streak": 0,
+    }
+
+    return StreamingResponse(
+        _stream_graph_turn(
+            graph=graph,
+            initial_state=initial_state,
+            config=config,
+            session=session,
+            conversation_id=conversation.id,
+            tenant_id=tenant.id,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+async def _stream_graph_turn(
+    *,
+    graph,
+    initial_state: dict,
+    config: dict,
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+) -> AsyncIterator[str]:
+    await set_tenant(session, str(tenant_id))
+
+    yield StreamEvent(event="status", data={"text": "Thinking..."}).to_sse()
+
+    final_state = dict(initial_state)
+    try:
+        run_config = {**config, "recursion_limit": 5}
+        async for event in graph.astream(initial_state, config=run_config):
+            for node_name, state_update in event.items():
+                if state_update:
+                    final_state.update(state_update)
+                yield StreamEvent(
+                    event="status",
+                    data={"node": node_name}
+                ).to_sse()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        yield StreamEvent(
+            event="error",
+            data={"message": "Something went wrong. Please try again."}
+        ).to_sse()
+        return
+
+    blocks = final_state.get("blocks", [])
+    skip = final_state.get("skip_generate", False)
+    contact_actions = final_state.get("contact_actions", [])
+
+    if skip or not blocks:
+        if contact_actions:
+            norm_actions = [_normalise_action(a) for a in contact_actions]
+            blocks = [
+                {
+                    "type": "text",
+                    "content": "I couldn't find an exact match. Our team can help you directly:"
+                },
+                {"type": "contact_actions", "actions": [a.model_dump() for a in norm_actions]},
+            ]
+        elif not blocks:
+            blocks = [{"type": "text", "content": "I'm not sure how to help with that. Could you rephrase?"}]
+
+    blocks = await _hydrate_blocks(blocks, session, str(tenant_id))
+
+    yield StreamEvent(event="blocks", data={"blocks": blocks}).to_sse()
+
+    text_content = _blocks_to_text(blocks)
+
+    conversation = await conversations.find_conversation(session, conversation_id)
+    assistant_msg = await conversations.append_message(
+        session, conversation, "assistant", text_content or "(rich response)"
+    )
+
+    new_task_state = {
+        "active_task": final_state.get("active_task"),
+        "slot_state": final_state.get("slot_state", {}),
+        "last_question": final_state.get("last_question"),
+        "last_slot_asked": final_state.get("last_slot_asked"),
+    }
+    existing_state = conversation.state or {}
+    conversation.state = {**existing_state, "task_state": new_task_state}
+
+    await session.commit()
+
+    norm_contact_actions = [_normalise_action(a) for a in contact_actions]
+    yield StreamEvent(
+        event="done",
+        data=TurnResultV2(
+            conversation_id=str(conversation_id),
+            message_id=str(assistant_msg.id),
+            text_content=text_content,
+            blocks=blocks,
+            contact_actions=norm_contact_actions,
+            finish_reason="stop",
+        ).model_dump(mode="json"),
+    ).to_sse()
+
+async def _hydrate_blocks(blocks, session, tenant_id):
+    all_ids = set()
+    for block in blocks:
+        if block.get("type") == "cards":
+            all_ids.update(block.get("item_ids", []))
+        elif block.get("type") == "itinerary":
+            for day in block.get("days", []):
+                for item in day.get("items", []):
+                    if item.get("id"):
+                        all_ids.add(item["id"])
+
+    if not all_ids: return blocks
+
+    valid_uuids = []
+    for iid in all_ids:
+        try:
+            valid_uuids.append(uuid.UUID(iid))
+        except ValueError:
+            pass
+
+    if not valid_uuids: return blocks
+
+    from sqlalchemy import select
+    result = await session.execute(
+        select(CatalogItemModel).where(
+            CatalogItemModel.tenant_id == uuid.UUID(tenant_id),
+            CatalogItemModel.id.in_(valid_uuids),
+            CatalogItemModel.status == "active",
+            CatalogItemModel.is_published.is_(True),
+        )
+    )
+    db_items = {str(row.id): row for row in result.scalars().all()}
+
+    hydrated = []
+    for block in blocks:
+        btype = block.get("type")
+        if btype == "cards":
+            ids = block.get("item_ids", [])
+            items = []
+            for iid in ids:
+                row = db_items.get(iid)
+                if row:
+                    items.append({
+                        "id": str(row.id),
+                        "entity_type": row.entity_type,
+                        "name": row.name,
+                        "description": row.description,
+                        "price_state": row.price_state,
+                        "price_min": float(row.price_min) if row.price_min else None,
+                        "currency": row.currency,
+                        "availability_state": row.availability_state,
+                        "attributes": row.attributes or {},
+                    })
+            hydrated.append({**block, "items": items})
+        elif btype == "itinerary":
+            hydrated_days = []
+            for day in block.get("days", []):
+                hydrated_items = []
+                for slot in day.get("items", []):
+                    row = db_items.get(slot.get("id", ""))
+                    if row:
+                        hydrated_items.append({
+                            **slot,
+                            "name": row.name,
+                            "entity_type": row.entity_type,
+                        })
+                hydrated_days.append({**day, "items": hydrated_items})
+            hydrated.append({**block, "days": hydrated_days})
+        else:
+            hydrated.append(block)
+    return hydrated
+
+def _blocks_to_text(blocks):
+    parts = []
+    for block in blocks:
+        btype = block.get("type")
+        if btype == "text": parts.append(block.get("content", ""))
+        elif btype == "summary_confirm": parts.append(block.get("content", ""))
+        elif btype == "cards":
+            for item in block.get("items", []): parts.append(f"• {item.get('name', '')}")
+        elif btype == "itinerary":
+            for day in block.get("days", []):
+                parts.append(f"Day {day.get('day')}: {day.get('title', '')}")
+                for slot in day.get("items", []): parts.append(f"  - {slot.get('name', '')} ({slot.get('time', '')})")
+        elif btype == "chips":
+            labels = [o.get("label", "") for o in block.get("options", [])]
+            parts.append("Options: " + ", ".join(labels))
+    return "\\n".join(p for p in parts if p).strip()
+
+def _normalise_action(action: dict) -> TurnContactAction:
+    return TurnContactAction(
+        id=str(action.get("id") or action.get("kind") or "contact"),
+        label=str(action.get("label") or "Contact us"),
+        kind=str(action.get("kind") or "link"),
+        value=str(action.get("value") or ""),
+    )
+
 async def stream_turn(
     request: Request,
     payload: ChatRequest,

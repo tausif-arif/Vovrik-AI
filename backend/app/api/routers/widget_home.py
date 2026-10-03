@@ -211,7 +211,7 @@ def _build_contact_actions(
             template = str(action.get("message_template") or "Hi, I'd like to know more")
             import urllib.parse
             wa_url = f"https://wa.me/{number}?text={urllib.parse.quote(template)}"
-            built.append({"id": action_id, "kind": "link", "label": label, "url": wa_url})
+            built.append({"id": action_id, "kind": "whatsapp", "label": label, "url": wa_url})
         elif kind == "phone":
             built.append({"id": action_id, "kind": "phone", "label": label, "url": f"tel:{value}"})
         elif kind == "email":

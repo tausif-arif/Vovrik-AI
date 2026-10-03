@@ -72,6 +72,9 @@ export function SignInScreen() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
+          <Button type="button" variant="secondary" size="pill" onClick={handleDemoLogin} disabled={submitting} className="w-full">
+            Demo 1-Click Login
+          </Button>
 
           {error ? (
             <p role="alert" className="rounded-sm bg-error-soft px-3 py-2 text-sm text-error-deep">
@@ -83,9 +86,7 @@ export function SignInScreen() {
             {submitting ? "Logging in" : "Log in"}
           </Button>
 
-          <Button type="button" variant="secondary" size="pill" onClick={handleDemoLogin} disabled={submitting} className="w-full">
-            Demo 1-Click Login
-          </Button>
+
 
           <p className="text-center text-sm text-body">
             New here?{" "}

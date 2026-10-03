@@ -34,13 +34,13 @@ const tabs: { id: Tab; label: string }[] = [
 ];
 
 export function DashboardScreen() {
-  const { user, initialising, signOut } = useSession();
+  const { user, signOut } = useSession();
   const dashboard = useDashboard(user !== null);
   const [tab, setTab] = useState<Tab>("home");
   const [skipWizard, setSkipWizard] = useState(false);
   const [playgroundOpen, setPlaygroundOpen] = useState(false);
 
-  if (initialising) {
+  if (!user) {
     return (
       <main className="flex flex-1 h-screen w-screen items-center justify-center bg-canvas">
         <p className="text-sm text-mute">Checking your session...</p>

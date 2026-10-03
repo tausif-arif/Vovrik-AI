@@ -77,7 +77,7 @@ async def upload_for_import(
     request: Request,
     session: admin_session,
     claims: claims_dep,
-    llm: Annotated[LLMRouter, Depends(llm_router_dep)],
+    llm: llm_router_dep,
     file: Annotated[UploadFile, File()],
     entity_type: Annotated[str | None, Form(max_length=64)] = None,
     use_assistant: Annotated[bool, Form()] = True,

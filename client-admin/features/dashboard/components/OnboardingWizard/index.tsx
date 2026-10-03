@@ -1,290 +1,130 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, CheckCircle2, Globe, Sparkles, Upload, X } from "lucide-react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { useState, useEffect } from "react";
+import { ArrowRight, CheckCircle2, Globe, Sparkles, Upload, MessageSquare, Loader2, Play } from "lucide-react";
+import { fetchApi } from "../../../../lib/api";
+import { useRouter } from "next/navigation";
 
-interface OnboardingStep {
-  id: number;
-  title: string;
-  description: string;
-  icon: React.ReactNode;
-  content: React.ReactNode;
-}
 
-const steps: OnboardingStep[] = [
-  {
-    id: 1,
-    title: "Enter your website",
-    description: "Provide your website URL so we can crawl and learn about your business",
-    icon: <Globe className="h-5 w-5" />,
-    content: (
-      <div className="space-y-md">
-        <label className="block text-sm font-medium text-ink">Website URL</label>
-        <input
-          type="url"
-          placeholder="https://yourbusiness.com"
-          className="w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-        />
-        <p className="mt-xs text-xs text-mute">
-          We'll analyze your homepage, logo, colors, contact info, FAQs, and offerings
-        </p>
-      </div>
-    ),
-  },
-  {
-    id: 2,
-    title: "Review what we found",
-    description: "Accept, edit, or remove the information we extracted from your site",
-    icon: <Sparkles className="h-5 w-5" />,
-    content: (
-      <div className="space-y-md">
-        <div className="border rounded-lg bg-canvas-soft p-md">
-          <div className="flex items-center justify-between">
-            <div className="flex-1">
-              <p className="text-sm font-medium text-ink">Business Summary</p>
-              <p className="mt-xs text-sm text-body">
-                We found: "Family-owned restaurant serving authentic Vietnamese cuisine since 2010"
-              </p>
-            </div>
-            <button className="rounded-pill bg-canvas-soft px-md py-xs text-sm font-medium text-ink hover:bg-canvas-soft-2">
-              Edit
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-lg space-y-md">
-          <div className="border rounded-lg bg-canvas-soft p-md">
-            <div className="flex items-center justify-between">
-              <div className="flex-1">
-                <p className="text-sm font-medium text-ink">Services Found</p>
-                <div className="mt-sm flex flex-wrap gap-xs">
-                  <span className="rounded-sm bg-canvas px-sm py-xxs text-xs text-body">
-                    Pho Bo
-                  </span>
-                  <span className="rounded-sm bg-canvas px-sm py-xxs text-xs text-body">
-                    Banh Mi
-                  </span>
-                  <span className="rounded-sm bg-canvas px-sm py-xxs text-xs text-body">
-                    Goi Cuon
-                  </span>
-                  <span className="rounded-sm bg-canvas px-sm py-xxs text-xs text-body">
-                    Com Tam
-                  </span>
-                </div>
-              </div>
-              <button className="rounded-pill bg-canvas-soft px-md py-xs text-sm font-medium text-ink hover:bg-canvas-soft-2">
-                Edit
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-lg space-y-md">
-          <div className="border rounded-lg bg-canvas-soft p-md">
-            <div className="flex items-center justify-between">
-              <div className="flex-1">
-                <p className="text-sm font-medium text-ink">FAQs Found</p>
-                <p className="mt-xs text-sm text-body">
-                  5 questions including hours, location, and menu
-                </p>
-              </div>
-              <button className="rounded-pill bg-canvas-soft px-md py-xs text-sm font-medium text-ink hover:bg-canvas-soft-2">
-                Edit
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    ),
-  },
-  {
-    id: 3,
-    title: "Set up contacts",
-    description: "Add your phone number and message template for WhatsApp/call/email",
-    icon: <Upload className="h-5 w-5" />,
-    content: (
-      <div className="space-y-md">
-        <div>
-          <label className="block text-sm font-medium text-ink">Phone Number</label>
-          <input
-            type="tel"
-            placeholder="+1 (555) 123-4567"
-            className="w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-          />
-          <p className="mt-xs text-xs text-mute">
-            Used for WhatsApp, call, and SMS actions
-          </p>
-        </div>
-
-        <div className="mt-lg">
-          <label className="block text-sm font-medium text-ink">Message Template</label>
-          <textarea
-            rows={3}
-            placeholder="Hi! I saw your website and want to learn more about your services."
-            className="w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink placeholder:text-mute focus:border-ink focus:outline-none"
-          />
-          <p className="mt-xs text-xs text-mute">
-            This message will be pre-filled when customers click contact buttons
-          </p>
-        </div>
-      </div>
-    ),
-  },
-  {
-    id: 4,
-    title: "Customize your agent",
-    description: "Set the look, greeting, and first message for your widget",
-    icon: <Palette className="h-5 w-5" />,
-    content: (
-      <div className="space-y-md">
-        <div className="flex items-center justify-between">
-          <label className="block text-sm font-medium text-ink">Agent Greeting</label>
-          <button className="flex items-center gap-xs text-xs text-link hover:text-link-deep">
-            <Sparkles className="h-3 w-3" />
-            Suggest
-          </button>
-        </div>
-        <textarea
-          value="Hi! How can I help you today?"
-          rows={2}
-          className="w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-        />
-
-        <div className="mt-lg">
-          <label className="block text-sm font-medium text-ink">Primary Color</label>
-          <div className="mt-xs flex gap-sm">
-            <input
-              type="color"
-              value="#0070f3"
-              className="h-10 w-10 cursor-pointer rounded-sm border border-hairline"
-            />
-            <input
-              type="text"
-              value="#0070f3"
-              className="flex-1 rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div className="mt-lg">
-          <label className="block text-sm font-medium text-ink">Quick Action Chips</label>
-          <div className="flex flex-wrap gap-xs">
-            <span className="rounded-sm bg-link px-sm py-xxs text-xs text-white">
-              Browse Menu
-            </span>
-            <span className="rounded-sm bg-link px-sm py-xxs text-xs text-white">
-              Make Reservation
-            </span>
-            <span className="rounded-sm bg-link px-sm py-xxs text-xs text-white">
-              Contact Us
-            </span>
-          </div>
-          <p className="mt-xs text-xs text-mute">
-            These appear as buttons in your widget
-          </p>
-        </div>
-      </div>
-    ),
-  },
-  {
-    id: 5,
-    title: "Test your agent",
-    description: "Ask 5 AI-suggested questions to verify your agent works correctly",
-    icon: <TestTube className="h-5 w-5" />,
-    content: (
-      <div className="space-y-md">
-        <p className="text-sm text-body">
-          Test your agent with these sample questions. Check if the answers are correct.
-        </p>
-
-        <div className="mt-lg space-y-md">
-          <div className="border rounded-lg bg-canvas-soft p-md">
-            <p className="text-sm font-medium text-ink">What are your hours?</p>
-            <p className="mt-xs text-sm text-body">
-              We're open Monday-Sunday, 11:00 AM - 9:00 PM
-            </p>
-            <button className="rounded-pill bg-link px-md py-xs text-sm font-medium text-white hover:bg-link-deep">
-              Correct
-            </button>
-            <button className="rounded-pill bg-canvas-soft px-md py-xs text-sm font-medium text-body hover:bg-canvas-soft-2">
-              Needs Improvement
-            </button>
-          </div>
-
-          <div className="border rounded-lg bg-canvas-soft p-md">
-            <p className="text-sm font-medium text-ink">Do you offer vegetarian options?</p>
-            <p className="mt-xs text-sm text-body">
-              Yes! We have tofu pho, vegetable spring rolls, and fresh salad options.
-            </p>
-            <button className="rounded-pill bg-link px-md py-xs text-sm font-medium text-white hover:bg-link-deep">
-              Correct
-            </button>
-            <button className="rounded-pill bg-canvas-soft px-md py-xs text-sm font-medium text-body hover:bg-canvas-soft-2">
-              Needs Improvement
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-lg text-center">
-          <p className="text-xs text-mute">
-            2 questions tested • 3 remaining
-          </p>
-        </div>
-      </div>
-    ),
-  },
-  {
-    id: 6,
-    title: "You're ready to go live!",
-    description: "Copy the widget snippet and add it to your website",
-    icon: <CheckCircle2 className="h-5 w-5" />,
-    content: (
-      <div className="space-y-md">
-        <div className="rounded-lg border border-hairline bg-canvas-soft p-lg text-center">
-          <CheckCircle2 className="mx-auto mb-md h-12 w-12 text-link" />
-          <p className="text-base font-medium text-ink">Congratulations!</p>
-          <p className="mt-xs text-sm text-body">
-            Your Smart Agent is ready to help customers
-          </p>
-        </div>
-
-        <div className="mt-lg">
-          <p className="text-sm font-medium text-ink">Copy this snippet to your website:</p>
-          <pre className="mt-sm overflow-x-auto rounded-sm bg-canvas p-sm font-mono text-xs text-body">
-{`<script
-  src="https://cdn.smartagent.ai/widget.js"
-  data-website="https://yourbusiness.com"
-  data-api-key="sk_live_abc123..."
-></script>`}
-          </pre>
-          <button className="mt-sm w-full rounded-pill bg-ink px-md py-xs text-sm font-medium text-white hover:opacity-90">
-            Copy Snippet
-          </button>
-        </div>
-
-        <div className="mt-lg text-center">
-          <p className="text-xs text-mute">
-            Once installed, your agent will appear on your website and start chatting with visitors
-          </p>
-        </div>
-      </div>
-    ),
-  },
-];
 
 export default function OnboardingWizard() {
   const [currentStep, setCurrentStep] = useState(1);
-  const [isOpen, setIsOpen] = useState(true);
+  const router = useRouter();
 
-  const totalSteps = steps.length;
+  // State
+  const [url, setUrl] = useState("");
+  const [isCrawling, setIsCrawling] = useState(false);
+  
+  const [summary, setSummary] = useState("");
+  const [services, setServices] = useState<string[]>([]);
+  const [faqs, setFaqs] = useState("");
+
+  const [phone, setPhone] = useState("");
+  const [messageTemplate, setMessageTemplate] = useState("Hi! I saw your website and want to learn more.");
+
+  const [greeting, setGreeting] = useState("Hi! How can I help you today?");
+  const [brandColor, setBrandColor] = useState("#0070f3");
+  const [chips, setChips] = useState(["Browse Menu", "Contact Us"]);
+  const [apiKey, setApiKey] = useState("");
+
+  useEffect(() => {
+    if (currentStep === 5 && !document.querySelector('script[src="/widget.js"]')) {
+      const script = document.createElement("script");
+      script.src = "/widget.js";
+      script.async = true;
+      document.body.appendChild(script);
+    }
+  }, [currentStep]);
+
+  const totalSteps = 6;
   const progress = ((currentStep - 1) / (totalSteps - 1)) * 100;
 
-  const goToNextStep = () => {
-    if (currentStep < totalSteps) {
+  const handleCrawl = async () => {
+    setIsCrawling(true);
+    try {
+      const data = await fetchApi("/admin/crawl", {
+        method: "POST",
+        body: JSON.stringify({ url }),
+      });
+      setSummary(data.summary || "");
+      setServices(data.services || []);
+      setFaqs(data.faqs || "");
+      if (data.greeting) setGreeting(data.greeting);
+      if (data.chips && data.chips.length > 0) setChips(data.chips);
+      if (data.contact_message) setMessageTemplate(data.contact_message);
+      setCurrentStep(2);
+    } catch (e) {
+      alert("Failed to crawl. Please enter details manually.");
+      setCurrentStep(2);
+    } finally {
+      setIsCrawling(false);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    try {
+      // 1. Save agent settings
+      await fetchApi("/admin/agent", {
+        method: "PUT",
+        body: JSON.stringify({
+          greeting,
+          brand_color: brandColor,
+          chips,
+          actions: [
+            {
+              id: "whatsapp_1",
+              label: "WhatsApp",
+              kind: "link",
+              value: `https://wa.me/${phone.replace(/\D/g,'')}?text=${encodeURIComponent(messageTemplate)}`
+            }
+          ]
+        })
+      });
+
+      // 2. Ingest knowledge
+      const docText = `Business Summary: ${summary}\n\nServices: ${services.join(', ')}\n\nFAQs: ${faqs}`;
+      await fetchApi("/admin/knowledge", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Website Crawl Data",
+          text: docText
+        })
+      });
+
+      setCurrentStep(5);
+    } catch (e) {
+      alert("Failed to save settings");
+    }
+  };
+
+  const handleGenerateKey = async () => {
+    try {
+      const data = await fetchApi("/admin/api-keys", {
+        method: "POST",
+        body: JSON.stringify({
+          label: "Website Widget",
+          key_type: "widget_public"
+        })
+      });
+      setApiKey(data.key);
+      setCurrentStep(6);
+    } catch (e) {
+      alert("Failed to generate key");
+    }
+  };
+
+  const goToNextStep = async () => {
+    if (currentStep === 1) {
+      if (url) await handleCrawl();
+      else setCurrentStep(2);
+    } else if (currentStep === 4) {
+      await handleSaveSettings();
+    } else if (currentStep === 5) {
+      await handleGenerateKey();
+    } else if (currentStep < totalSteps) {
       setCurrentStep(currentStep + 1);
     } else {
-      setIsOpen(false);
+      router.push("/dashboard/home");
     }
   };
 
@@ -294,83 +134,274 @@ export default function OnboardingWizard() {
     }
   };
 
-  if (!isOpen) {
-    return null;
-  }
-
   return (
-    <Dialog.Root open={isOpen} onOpenChange={setIsOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-ink/30 backdrop-blur-sm" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 max-w-[500px] -translate-x-1/2 -translate-y-1/2 bg-canvas shadow-2xl rounded-xl">
-          <div className="flex h-full flex-col">
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-hairline p-lg">
-              <div>
-                <Dialog.Title className="text-lg font-semibold text-ink">
-                  Setup your Smart Agent
-                </Dialog.Title>
-                <Dialog.Description className="mt-xs text-sm text-body">
-                  Get your AI assistant ready in minutes
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <button className="rounded-sm p-xs text-mute hover:bg-canvas-soft hover:text-ink">
-                  <X className="h-5 w-5" />
-                </button>
-              </Dialog.Close>
+    <div className="flex h-screen w-full flex-col bg-canvas-soft">
+      {/* Header */}
+      <header className="flex h-16 shrink-0 items-center justify-between border-b border-hairline bg-canvas px-xl shadow-sm">
+        <div className="flex items-center gap-sm">
+          <Sparkles className="h-6 w-6 text-link" />
+          <h1 className="text-xl font-bold text-ink">Smart Agent Setup</h1>
+        </div>
+        <button 
+          onClick={() => router.push("/dashboard/home")}
+          className="text-sm font-medium text-mute hover:text-ink"
+        >
+          Skip to Dashboard
+        </button>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-md">
+        <div className="w-full max-w-2xl rounded-2xl border border-hairline bg-canvas p-4xl shadow-xl">
+          
+          {/* Progress Bar */}
+          <div className="mb-2xl">
+            <div className="flex items-center justify-between mb-sm">
+              <span className="text-sm font-semibold text-ink uppercase tracking-wider">
+                Step {currentStep} of {totalSteps}
+              </span>
+              <span className="text-sm font-medium text-link">{Math.round(progress)}% Complete</span>
             </div>
-
-            {/* Progress */}
-            <div className="border-b border-hairline bg-canvas-soft px-lg py-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-ink">
-                  Step {currentStep} of {totalSteps}
-                </span>
-                <span className="text-sm font-medium text-ink">
-                  {Math.round(progress)}%
-                </span>
-              </div>
-              <div className="mt-xs h-0.5 bg-link" style={{ width: `${progress}%` }} />
-            </div>
-
-            {/* Step Content */}
-            <div className="flex-1 overflow-y-auto p-lg">
-              {steps.find((s) => s.id === currentStep)?.content}
-            </div>
-
-            {/* Footer */}
-            <div className="border-t border-hairline bg-canvas px-lg py-md">
-              <div className="flex justify-between">
-                {currentStep > 1 && (
-                  <button
-                    onClick={goToPrevStep}
-                    className="rounded-sm px-md py-xs text-sm font-medium text-body hover:bg-canvas-soft"
-                  >
-                    Previous
-                  </button>
-                )}
-
-                {currentStep < totalSteps ? (
-                  <button
-                    onClick={goToNextStep}
-                    className="rounded-pill bg-ink px-md py-xs text-sm font-medium text-white hover:opacity-90"
-                  >
-                    {currentStep === totalSteps - 1 ? "Almost done" : "Next"}
-                  </button>
-                ) : (
-                  <button
-                    onClick={goToNextStep}
-                    className="rounded-pill bg-ink px-md py-xs text-sm font-medium text-white hover:opacity-90"
-                  >
-                    Finish
-                  </button>
-                )}
-              </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-canvas-soft border border-hairline">
+              <div 
+                className="h-full bg-link transition-all duration-500 ease-out" 
+                style={{ width: `${progress}%` }} 
+              />
             </div>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+
+          {/* Steps Content */}
+          <div className="min-h-[400px]">
+            {currentStep === 1 && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-xl">
+                <div className="text-center">
+                  <div className="mx-auto mb-md flex h-16 w-16 items-center justify-center rounded-full bg-link/10 text-link">
+                    <Globe className="h-8 w-8" />
+                  </div>
+                  <h2 className="text-display-md text-ink">Enter your website</h2>
+                  <p className="mt-sm text-body">We'll automatically crawl your site to train your AI agent.</p>
+                </div>
+                <div>
+                  <input
+                    type="url"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    placeholder="https://yourbusiness.com"
+                    className="w-full rounded-lg border-2 border-hairline bg-canvas px-lg py-md text-lg text-ink shadow-sm transition-colors focus:border-link focus:outline-none"
+                    autoFocus
+                  />
+                  <p className="mt-sm text-center text-sm text-mute">
+                    We extract your logo, colors, FAQs, and offerings in seconds.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {currentStep === 2 && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-lg">
+                <div className="text-center">
+                  <div className="mx-auto mb-md flex h-16 w-16 items-center justify-center rounded-full bg-link/10 text-link">
+                    <CheckCircle2 className="h-8 w-8" />
+                  </div>
+                  <h2 className="text-display-md text-ink">Review what we found</h2>
+                  <p className="mt-sm text-body">Edit the extracted knowledge to make it perfect.</p>
+                </div>
+                <div className="space-y-md">
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">Business Summary</label>
+                    <textarea 
+                      value={summary} onChange={(e)=>setSummary(e.target.value)}
+                      className="w-full rounded-md border border-hairline bg-canvas-soft p-md text-sm text-ink focus:border-link focus:bg-canvas focus:outline-none" rows={3}/>
+                  </div>
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">Services (comma separated)</label>
+                    <textarea 
+                      value={services.join(', ')} 
+                      onChange={(e)=>setServices(e.target.value.split(',').map(s => s.trim()))}
+                      className="w-full rounded-md border border-hairline bg-canvas-soft p-md text-sm text-ink focus:border-link focus:bg-canvas focus:outline-none" rows={2}/>
+                  </div>
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">FAQs</label>
+                    <textarea 
+                      value={faqs} onChange={(e)=>setFaqs(e.target.value)}
+                      className="w-full rounded-md border border-hairline bg-canvas-soft p-md text-sm text-ink focus:border-link focus:bg-canvas focus:outline-none" rows={3}/>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {currentStep === 3 && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-lg">
+                <div className="text-center">
+                  <div className="mx-auto mb-md flex h-16 w-16 items-center justify-center rounded-full bg-link/10 text-link">
+                    <MessageSquare className="h-8 w-8" />
+                  </div>
+                  <h2 className="text-display-md text-ink">Set up contacts</h2>
+                  <p className="mt-sm text-body">How should the agent connect customers to you?</p>
+                </div>
+                <div className="space-y-lg rounded-xl border border-hairline bg-canvas-soft p-xl">
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">WhatsApp Number</label>
+                    <input
+                      type="tel"
+                      value={phone} onChange={(e)=>setPhone(e.target.value)}
+                      placeholder="+1 (555) 123-4567"
+                      className="w-full rounded-md border border-hairline bg-canvas px-md py-sm text-ink focus:border-link focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">Pre-filled Message Template</label>
+                    <textarea
+                      rows={3}
+                      value={messageTemplate} onChange={(e)=>setMessageTemplate(e.target.value)}
+                      className="w-full rounded-md border border-hairline bg-canvas px-md py-sm text-ink focus:border-link focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {currentStep === 4 && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-lg">
+                <div className="text-center">
+                  <div className="mx-auto mb-md flex h-16 w-16 items-center justify-center rounded-full bg-link/10 text-link">
+                    <Sparkles className="h-8 w-8" />
+                  </div>
+                  <h2 className="text-display-md text-ink">Customize your agent</h2>
+                  <p className="mt-sm text-body">Make the AI sound and look like your brand.</p>
+                </div>
+                <div className="space-y-lg">
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">Agent Greeting</label>
+                    <textarea
+                      value={greeting} onChange={(e)=>setGreeting(e.target.value)}
+                      rows={2}
+                      className="w-full rounded-md border border-hairline bg-canvas-soft px-md py-sm text-ink focus:border-link focus:bg-canvas focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">Primary Color</label>
+                    <div className="flex gap-md items-center">
+                      <input
+                        type="color"
+                        value={brandColor} onChange={(e)=>setBrandColor(e.target.value)}
+                        className="h-14 w-14 cursor-pointer rounded-lg border border-hairline p-1 bg-canvas-soft"
+                      />
+                      <span className="font-mono text-sm text-body bg-canvas-soft px-sm py-xs rounded border border-hairline">{brandColor}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-xs block text-sm font-semibold text-ink">Quick Action Chips (comma separated)</label>
+                    <input
+                        type="text"
+                        value={chips.join(', ')} onChange={(e)=>setChips(e.target.value.split(',').map(s=>s.trim()))}
+                        className="w-full rounded-md border border-hairline bg-canvas-soft px-md py-sm text-ink focus:border-link focus:bg-canvas focus:outline-none"
+                      />
+                  </div>
+                </div>
+              </div>
+            )}
+
+                        {currentStep === 5 && (
+              <div className="animate-in fade-in zoom-in-95 duration-500 space-y-md">
+                <div className="text-center">
+                  <div className="mx-auto mb-md flex h-16 w-16 items-center justify-center rounded-full bg-success/10">
+                    <CheckCircle2 className="h-8 w-8 text-success" />
+                  </div>
+                  <h2 className="text-display-md text-ink">Agent Trained Successfully!</h2>
+                  <p className="mt-sm text-body">Try it out with these suggested questions:</p>
+                </div>
+                
+                <div className="flex gap-xl mt-lg h-[400px]">
+                   <div className="flex-1 flex flex-col gap-sm">
+                     {faqs.split('\n').filter(Boolean).slice(0, 5).map((q, i) => (
+                       <button key={i} className="text-left bg-canvas-soft p-md rounded-lg border border-hairline hover:border-link transition-colors" onClick={() => {
+                          const widget = document.querySelector('smart-agent-widget') as any;
+                          if (widget && widget.openChatWithText) {
+                            widget.openChatWithText(q);
+                            widget.sendMessage(q);
+                          }
+                       }}>
+                         {q}
+                       </button>
+                     ))}
+                   </div>
+                   <div className="relative w-[380px] bg-white rounded-xl shadow-2xl border border-hairline overflow-hidden pointer-events-auto">
+                      {/* @ts-ignore */}
+               <smart-agent-widget 
+                        data-tenant="placeholder" 
+                        data-api=""
+                        data-inline="true"
+                      />
+                   </div>
+                </div>
+              </div>
+            )}
+
+            {currentStep === 6 && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-xl">
+                <div className="text-center">
+                  <div className="mx-auto mb-md flex h-16 w-16 items-center justify-center rounded-full bg-link/10 text-link">
+                    <Play className="h-8 w-8 ml-1" />
+                  </div>
+                  <h2 className="text-display-md text-ink">You are ready to go live!</h2>
+                  <p className="mt-sm text-body">Copy this snippet and paste it right before the closing <code>&lt;/body&gt;</code> tag on your website.</p>
+                </div>
+                
+                <div className="rounded-xl border-2 border-hairline bg-canvas-soft p-xl relative overflow-hidden group">
+                  <pre className="font-mono text-sm text-ink overflow-x-auto">
+{`<script
+  src="https://cdn.smartagent.ai/widget.js"
+  data-api-key="${apiKey || 'YOUR_API_KEY'}"
+></script>`}
+                  </pre>
+                  <button 
+                    onClick={() => navigator.clipboard.writeText(`<script src="https://cdn.smartagent.ai/widget.js" data-api-key="${apiKey}"></script>`)}
+                    className="absolute top-md right-md rounded bg-link text-white px-md py-xs text-xs font-semibold opacity-0 group-hover:opacity-100 transition-opacity"
+                  >
+                    Copy Code
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Footer Navigation */}
+          <div className="mt-2xl flex items-center justify-between border-t border-hairline pt-xl">
+            {currentStep > 1 && currentStep < 6 ? (
+              <button
+                onClick={goToPrevStep}
+                disabled={isCrawling}
+                className="rounded-full px-xl py-md text-sm font-semibold text-body hover:bg-canvas-soft hover:text-ink disabled:opacity-50 transition-colors"
+              >
+                Back
+              </button>
+            ) : (
+              <div />
+            )}
+
+            <button
+              onClick={goToNextStep}
+              disabled={isCrawling || (currentStep === 1 && !url)}
+              className="flex items-center gap-xs rounded-full bg-link px-2xl py-md text-sm font-semibold text-white shadow-md transition-transform hover:scale-105 hover:bg-link-deep disabled:opacity-50 disabled:hover:scale-100"
+            >
+              {isCrawling ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Crawling Site...
+                </>
+              ) : currentStep === totalSteps ? (
+                "Go to Dashboard"
+              ) : (
+                <>
+                  {currentStep === 1 ? "Start Crawl" : currentStep === totalSteps - 1 ? "Generate Widget Key" : "Continue"}
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </main>
+    </div>
   );
 }

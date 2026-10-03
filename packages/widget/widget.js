@@ -113,10 +113,10 @@ class SmartAgentWidget extends HTMLElement {
                 }
 
                 .widget-container {
-                    position: fixed;
+                    position: ${this.getAttribute('data-inline') === 'true' ? 'absolute' : 'fixed'};
                     bottom: 20px;
                     right: 20px;
-                    z-index: 999999;
+                    z-index: ${this.getAttribute('data-inline') === 'true' ? '50' : '999999'};
                     display: flex;
                     flex-direction: column;
                     align-items: flex-end;
@@ -632,6 +632,25 @@ class SmartAgentWidget extends HTMLElement {
         this.chatInput.focus();
     }
 
+    updateConfig(newConfig, newBlocks) {
+        if (newConfig) this.config = newConfig;
+        if (newBlocks) this.homeBlocks = newBlocks;
+        this.renderHomeBlocks();
+        if (this.config && this.config.branding && this.config.branding.persona_name) {
+            if (this.headerTitle) this.headerTitle.textContent = this.config.branding.persona_name;
+        }
+    }
+
+
+    updateConfig(newConfig, newBlocks) {
+        if (newConfig) this.config = newConfig;
+        if (newBlocks) this.homeBlocks = newBlocks;
+        this.renderHomeBlocks();
+        if (this.config && this.config.branding && this.config.branding.persona_name) {
+            if (this.headerTitle) this.headerTitle.textContent = this.config.branding.persona_name;
+        }
+    }
+
     renderHomeBlocks() {
         if (this.config && this.config.branding) {
             const brand = this.config.branding;
@@ -697,7 +716,9 @@ class SmartAgentWidget extends HTMLElement {
                     el.appendChild(grid);
                     break;
                 case 'featured_items':
-                    el.innerHTML = '<h4 style="margin: 0 0 8px 0;">Featured</h4>';
+                    if (block.title) {
+                        el.innerHTML = `<h4 style="margin: 0 0 8px 0;">${block.title}</h4>`;
+                    }
                     const scroll = document.createElement('div');
                     scroll.className = 'featured-cards';
                     for (const item of (block.items || [])) {
@@ -724,6 +745,91 @@ class SmartAgentWidget extends HTMLElement {
                         list.appendChild(a);
                     }
                     el.appendChild(list);
+                    break;
+                case 'resume_conversation':
+                    el.innerHTML = `
+                        <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
+                            <div>
+                                <h4 style="margin:0 0 4px 0;">${block.title || 'Resume Conversation'}</h4>
+                                <p style="margin:0; font-size:14px; color:#6b7280;">${block.subtitle || ''}</p>
+                            </div>
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="#9ca3af"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></svg>
+                        </div>
+                    `;
+                    el.addEventListener('click', () => {
+                        this.switchTab('chat');
+                        if (!this.isOpen) {
+                            this.isOpen = true;
+                            this.panelEl.classList.add('open');
+                        }
+                    });
+                    break;
+                case 'info_status':
+                    el.innerHTML = `
+                        <h4 style="margin:0 0 4px 0;">${block.title || ''}</h4>
+                        <p style="margin:0; font-size:14px; color:#6b7280;">${block.body || ''}</p>
+                    `;
+                    break;
+                case 'link_cards':
+                    if (block.title) {
+                        el.innerHTML = `<h4 style="margin: 0 0 8px 0;">${block.title}</h4>`;
+                    }
+                    const linksGrid = document.createElement('div');
+                    linksGrid.style.display = 'flex';
+                    linksGrid.style.flexDirection = 'column';
+                    linksGrid.style.gap = '8px';
+                    for (const link of (block.links || [])) {
+                        const c = document.createElement('a');
+                        c.style.display = 'flex';
+                        c.style.alignItems = 'center';
+                        c.style.textDecoration = 'none';
+                        c.style.color = 'var(--text)';
+                        c.style.padding = '12px';
+                        c.style.border = '1px solid #e5e7eb';
+                        c.style.borderRadius = '8px';
+                        c.href = link.url || '#';
+                        c.target = link.url ? '_blank' : '_self';
+                        c.innerHTML = `
+                            <div style="flex:1;">
+                                <div style="font-weight:500; font-size:14px;">${link.title}</div>
+                                ${link.subtitle ? `<div style="font-size:12px; color:#6b7280;">${link.subtitle}</div>` : ''}
+                            </div>
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="#9ca3af"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></svg>
+                        `;
+                        linksGrid.appendChild(c);
+                    }
+                    el.appendChild(linksGrid);
+                    break;
+                case 'faq_list':
+                    if (block.title) {
+                        el.innerHTML = `<h4 style="margin: 0 0 8px 0;">${block.title}</h4>`;
+                    }
+                    const faqList = document.createElement('div');
+                    faqList.style.display = 'flex';
+                    faqList.style.flexDirection = 'column';
+                    faqList.style.gap = '8px';
+                    for (const q of (block.questions || [])) {
+                        const btn = document.createElement('button');
+                        btn.style.textAlign = 'left';
+                        btn.style.padding = '8px 12px';
+                        btn.style.background = '#f9fafb';
+                        btn.style.border = 'none';
+                        btn.style.borderRadius = '8px';
+                        btn.style.cursor = 'pointer';
+                        btn.textContent = q;
+                        btn.addEventListener('click', async () => {
+                            this.openChatWithText(q);
+                            this.chatInput.value = '';
+                            this.addMessage({ role: 'user', content: q });
+                            this.chatInput.disabled = true;
+                            this.sendBtn.disabled = true;
+                            await this.sendMessage(q);
+                            this.chatInput.disabled = false;
+                            this.sendBtn.disabled = false;
+                        });
+                        faqList.appendChild(btn);
+                    }
+                    el.appendChild(faqList);
                     break;
                 default:
                     el.innerHTML = \`<em>Unsupported block: \${block.type}</em>\`;
@@ -809,7 +915,21 @@ class SmartAgentWidget extends HTMLElement {
         this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
     }
 
-    async sendMessage(text) {
+  
+  async submitFeedback(rating) {
+    this.setState({ feedbackSubmitted: true, showFeedback: false });
+    try {
+      await fetch(`${this.dataset.api}/v1/widget/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Session-Token": this.session },
+        body: JSON.stringify({ rating, tags: [], trigger: "manual" })
+      });
+    } catch (e) {
+      console.error("Failed to submit feedback", e);
+    }
+  }
+  
+  async sendMessage(text) {
         try {
             const res = await fetch(`${this.apiBase}/v1/chat`, {
                 method: 'POST',

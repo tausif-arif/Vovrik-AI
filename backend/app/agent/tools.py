@@ -76,14 +76,7 @@ async def search_catalog(
     
     results = (await session.execute(stmt)).scalars().all()
     
-    # Fallback if no results: just return some items
-    if not results and not entity_type and not filters:
-        fallback_stmt = select(CatalogItem).where(
-            CatalogItem.tenant_id == tenant_id,
-            CatalogItem.status == "active",
-            CatalogItem.is_published.is_(True)
-        ).limit(3)
-        results = (await session.execute(fallback_stmt)).scalars().all()
+
     
     items = []
     for row in results:
