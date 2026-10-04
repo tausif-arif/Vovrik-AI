@@ -33,7 +33,7 @@ class SmartAgentWidget extends HTMLElement {
                 const data = await res.json();
                 this.sessionToken = data.session_token;
                 this.config = data.widget;
-                
+
                 // Fetch home blocks
                 await this.fetchHomeBlocks();
 
@@ -47,7 +47,7 @@ class SmartAgentWidget extends HTMLElement {
                     },
                     body: JSON.stringify({ page_url: window.location.href, page_title: document.title })
                 });
-                
+
                 if (teaserRes.ok) {
                     const teaserData = await teaserRes.json();
                     this.addMessage({ role: 'assistant', content: teaserData.text });
@@ -55,7 +55,8 @@ class SmartAgentWidget extends HTMLElement {
                     this.updateTabBar();
                 }
             } else {
-                console.error("Failed to initialize session");
+                const errorText = await res.text();
+                console.error("Failed to initialize session. Status:", res.status, "Response:", errorText);
             }
         } catch (e) {
             console.error("Widget session error:", e);
@@ -74,7 +75,7 @@ class SmartAgentWidget extends HTMLElement {
         try {
             const url = new URL(`${this.apiBase}/v1/widget/home`);
             url.searchParams.append('page_url', window.location.href);
-            
+
             const res = await fetch(url.toString(), {
                 headers: {
                     'X-Widget-Public-Key': this.tenantKey,
@@ -98,7 +99,7 @@ class SmartAgentWidget extends HTMLElement {
                 :host {
                     --primary: #C9504A; /* default, overriden by config later */
                     --primary-fade: linear-gradient(180deg, var(--primary) 0%, #ffffff 100%);
-                    --bg: #FCEDE2;
+                    --bg: #f1f2f3;
                     --text: #1f2937;
                     --radius: 16px;
                     --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15);
@@ -585,15 +586,15 @@ class SmartAgentWidget extends HTMLElement {
             e.preventDefault();
             const text = this.chatInput.value.trim();
             if (!text || !this.sessionToken) return;
-            
+
             this.chatInput.value = '';
             this.chatInput.disabled = true;
             this.sendBtn.disabled = true;
-            this.chatChipsEl.innerHTML = ''; 
-            
+            this.chatChipsEl.innerHTML = '';
+
             this.addMessage({ role: 'user', content: text });
             await this.sendMessage(text);
-            
+
             this.chatInput.disabled = false;
             this.sendBtn.disabled = false;
             this.chatInput.focus();
@@ -605,7 +606,7 @@ class SmartAgentWidget extends HTMLElement {
         this.shadowRoot.querySelectorAll('.tab-btn').forEach(btn => {
             btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
         });
-        
+
         this.homeViewEl.classList.toggle('active', tabId === 'home');
         this.chatViewEl.classList.toggle('active', tabId === 'chat');
 
@@ -627,7 +628,7 @@ class SmartAgentWidget extends HTMLElement {
             this.isOpen = true;
             this.panelEl.classList.add('open');
         }
-        
+
         this.chatInput.value = text;
         this.chatInput.focus();
     }
@@ -656,9 +657,6 @@ class SmartAgentWidget extends HTMLElement {
             const brand = this.config.branding;
             if (brand.primary_color) {
                 this.shadowRoot.host.style.setProperty('--primary', brand.primary_color);
-            }
-            if (brand.bg_color) {
-                this.shadowRoot.host.style.setProperty('--bg', brand.bg_color);
             }
         }
 
@@ -717,7 +715,7 @@ class SmartAgentWidget extends HTMLElement {
                     break;
                 case 'featured_items':
                     if (block.title) {
-                        el.innerHTML = `<h4 style="margin: 0 0 8px 0;">${block.title}</h4>`;
+                        el.innerHTML = `< h4 style = "margin: 0 0 8px 0;" > ${ block.title }</h4 > `;
                     }
                     const scroll = document.createElement('div');
                     scroll.className = 'featured-cards';
@@ -748,14 +746,14 @@ class SmartAgentWidget extends HTMLElement {
                     break;
                 case 'resume_conversation':
                     el.innerHTML = `
-                        <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
+                < div style = "display:flex; justify-content:space-between; align-items:center; cursor:pointer;" >
                             <div>
                                 <h4 style="margin:0 0 4px 0;">${block.title || 'Resume Conversation'}</h4>
                                 <p style="margin:0; font-size:14px; color:#6b7280;">${block.subtitle || ''}</p>
                             </div>
                             <svg viewBox="0 0 24 24" width="20" height="20" fill="#9ca3af"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></svg>
-                        </div>
-                    `;
+                        </div >
+                `;
                     el.addEventListener('click', () => {
                         this.switchTab('chat');
                         if (!this.isOpen) {
@@ -766,13 +764,13 @@ class SmartAgentWidget extends HTMLElement {
                     break;
                 case 'info_status':
                     el.innerHTML = `
-                        <h4 style="margin:0 0 4px 0;">${block.title || ''}</h4>
-                        <p style="margin:0; font-size:14px; color:#6b7280;">${block.body || ''}</p>
-                    `;
+                < h4 style = "margin:0 0 4px 0;" > ${ block.title || '' }</h4 >
+                    <p style="margin:0; font-size:14px; color:#6b7280;">${block.body || ''}</p>
+            `;
                     break;
                 case 'link_cards':
                     if (block.title) {
-                        el.innerHTML = `<h4 style="margin: 0 0 8px 0;">${block.title}</h4>`;
+                        el.innerHTML = `< h4 style = "margin: 0 0 8px 0;" > ${ block.title }</h4 > `;
                     }
                     const linksGrid = document.createElement('div');
                     linksGrid.style.display = 'flex';
@@ -790,19 +788,19 @@ class SmartAgentWidget extends HTMLElement {
                         c.href = link.url || '#';
                         c.target = link.url ? '_blank' : '_self';
                         c.innerHTML = `
-                            <div style="flex:1;">
-                                <div style="font-weight:500; font-size:14px;">${link.title}</div>
-                                ${link.subtitle ? `<div style="font-size:12px; color:#6b7280;">${link.subtitle}</div>` : ''}
-                            </div>
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="#9ca3af"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></svg>
-                        `;
+                < div style = "flex:1;" >
+                    <div style="font-weight:500; font-size:14px;">${link.title}</div>
+                                ${ link.subtitle ? `<div style="font-size:12px; color:#6b7280;">${link.subtitle}</div>` : '' }
+                            </div >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="#9ca3af"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z" /></svg>
+            `;
                         linksGrid.appendChild(c);
                     }
                     el.appendChild(linksGrid);
                     break;
                 case 'faq_list':
                     if (block.title) {
-                        el.innerHTML = `<h4 style="margin: 0 0 8px 0;">${block.title}</h4>`;
+                        el.innerHTML = `< h4 style = "margin: 0 0 8px 0;" > ${ block.title }</h4 > `;
                     }
                     const faqList = document.createElement('div');
                     faqList.style.display = 'flex';
@@ -919,7 +917,7 @@ class SmartAgentWidget extends HTMLElement {
   async submitFeedback(rating) {
     this.setState({ feedbackSubmitted: true, showFeedback: false });
     try {
-      await fetch(`${this.dataset.api}/v1/widget/feedback`, {
+      await fetch(`${ this.dataset.api } /v1/widget / feedback`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Session-Token": this.session },
         body: JSON.stringify({ rating, tags: [], trigger: "manual" })
@@ -931,7 +929,7 @@ class SmartAgentWidget extends HTMLElement {
   
   async sendMessage(text) {
         try {
-            const res = await fetch(`${this.apiBase}/v1/chat`, {
+            const res = await fetch(`${ this.apiBase } /v1/chat`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

@@ -43,7 +43,7 @@ NAMSAI_SETTINGS = {
     "persona_name": "Namsai Guide",
     "business_name": "Explore Namsai",
     "greeting": (
-        "Namaste! I'm your Namsai travel guide \u2014 your local host for exploring "
+        "Namaste! I'm your travel guide \u2014 your local host for exploring Namsai. "
         "the Golden Pagoda, Sangken Festival, lush river valleys, and everything "
         "this beautiful corner of Arunachal Pradesh has to offer. "
         "How can I help you plan your visit?"
