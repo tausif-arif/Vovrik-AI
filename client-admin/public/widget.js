@@ -503,20 +503,20 @@ class SmartAgentWidget extends HTMLElement {
                     gap: 10px;
                 }
                 .quick-action-btn {
-                    background: transparent;
-                    border: 1px solid var(--primary);
+                    background: rgba(0, 0, 0, 0.05);
+                    border: none;
                     border-radius: var(--radius-full);
                     padding: 8px 18px;
                     font-size: 13px;
                     font-weight: 500;
                     cursor: pointer;
-                    color: var(--primary);
+                    color: var(--text-main);
                     transition: all 0.2s;
                     box-shadow: none;
                 }
                 .quick-action-btn:hover {
-                    background: var(--primary);
-                    color: var(--surface);
+                    background: rgba(0, 0, 0, 0.08);
+                    color: var(--text-main);
                     transform: translateY(-1px);
                     box-shadow: none;
                 }
@@ -713,7 +713,7 @@ class SmartAgentWidget extends HTMLElement {
                     border-radius: var(--radius-xl);
                     font-size: 15px;
                     line-height: 1.5;
-                    box-shadow: var(--shadow-sm);
+                    box-shadow: none;
                 }
                 
                 .message.user {
@@ -723,10 +723,10 @@ class SmartAgentWidget extends HTMLElement {
                 }
                 
                 .message.assistant {
-                    background: var(--surface);
+                    background: rgba(0, 0, 0, 0.06);
                     color: var(--text-main);
                     border-bottom-left-radius: 4px;
-                    box-shadow: var(--shadow-sm);
+                    box-shadow: none;
                 }
                 
                 /* Rich Response Blocks in Chat */
@@ -757,23 +757,23 @@ class SmartAgentWidget extends HTMLElement {
                     display: flex;
                     flex-wrap: wrap;
                     gap: 8px;
-                    padding: 0 24px 12px;
+                    padding: 0 24px 4px;
                 }
                 .chip {
-                    background: transparent;
-                    border: 1px solid var(--primary);
+                    background: rgba(0, 0, 0, 0.05);
+                    border: none;
                     border-radius: var(--radius-full);
                     padding: 7px 16px;
                     font-size: 13px;
                     font-weight: 500;
                     cursor: pointer;
-                    color: var(--primary);
+                    color: var(--text-main);
                     transition: all 0.2s;
                     box-shadow: none;
                 }
                 .chip:hover {
-                    background: var(--primary);
-                    color: var(--surface);
+                    background: rgba(0, 0, 0, 0.08);
+                    color: var(--text-main);
                     transform: translateY(-1px);
                     box-shadow: none;
                 }
@@ -821,7 +821,7 @@ class SmartAgentWidget extends HTMLElement {
                 /* Input Area */
                 .chat-footer {
                     background: transparent;
-                    padding: 12px 24px 16px;
+                    padding: 4px 24px 16px;
                     position: sticky;
                     bottom: 0;
                     z-index: 10;
@@ -927,7 +927,7 @@ class SmartAgentWidget extends HTMLElement {
                                     <div class="header-title" id="headerTitle">Welcome</div>
                                     <div class="header-status">
                                         <span class="status-dot"></span>
-                                        <span id="headerSubtitle">Typically replies in a few minutes</span>
+                                        <span id="headerSubtitle">AI guide · replies instantly</span>
                                     </div>
                                 </div>
                             </div>
