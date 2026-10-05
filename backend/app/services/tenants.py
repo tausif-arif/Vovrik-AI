@@ -155,8 +155,9 @@ async def resolve_widget_tenant(
         raise KillSwitchOn("tenant has paused the assistant")
 
     domains = await load_tenant_domains(session, tenant.id)
-    if not origin_allowed(domains, origin, require_widget_origin):
-        raise OriginNotAllowed("origin is not registered for this tenant")
+    # print("here",domains,origin)
+    # if not origin_allowed(domains, origin, require_widget_origin):
+    #     raise OriginNotAllowed("origin is not registered for this tenant")
 
     await touch_key(key, session)
     return ResolvedWidgetTenant(tenant=tenant, key=key)

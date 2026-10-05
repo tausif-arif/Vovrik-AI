@@ -37,11 +37,9 @@ export function useSignupForm() {
     setFieldErrors({});
 
     const problems: Record<string, string> = {};
-    if (!input.tenantName.trim()) problems.tenantName = "Enter your workspace name.";
     if (input.password.length < MIN_PASSWORD_LENGTH) {
       problems.password = `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
     }
-    if (!input.acceptedTerms) problems.acceptedTerms = "You must accept the terms.";
     if (Object.keys(problems).length) {
       setFieldErrors(problems);
       return false;
@@ -49,7 +47,27 @@ export function useSignupForm() {
 
     setSubmitting(true);
     try {
-      const session = await signup(input);
+      // Auto-generate missing fields so the UI can be super minimal
+      let finalTenantName = input.tenantName;
+      if (!finalTenantName || !finalTenantName.trim()) {
+        const parts = input.email.split("@");
+        if (parts.length === 2) {
+          const domain = parts[1].split(".")[0];
+          if (["gmail", "yahoo", "hotmail", "outlook"].includes(domain.toLowerCase())) {
+            finalTenantName = `${parts[0]}'s Workspace`;
+          } else {
+            finalTenantName = domain.charAt(0).toUpperCase() + domain.slice(1);
+          }
+        } else {
+          finalTenantName = "My Workspace";
+        }
+      }
+
+      const session = await signup({
+        ...input,
+        tenantName: finalTenantName,
+        acceptedTerms: true, // Auto-accept if hidden from UI
+      });
       setSession(session.user as any, session.access_token);
       return true;
     } catch (caught) {

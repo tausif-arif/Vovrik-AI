@@ -74,7 +74,7 @@ export default function SettingsPanel() {
                       readOnly
                       className="flex-1 rounded-sm border border-hairline bg-canvas-soft px-sm py-xs font-mono text-sm text-ink"
                     />
-                    <button 
+                    <button
                       onClick={() => navigator.clipboard.writeText(newKey)}
                       className="rounded-pill bg-link px-md py-xs text-sm font-medium text-white hover:opacity-90">
                       Copy
@@ -96,28 +96,28 @@ export default function SettingsPanel() {
                       <p className="text-xs text-mute">{new Date(k.created_at).toLocaleDateString()}</p>
                     </div>
                   ))}
-                  
+
                   {widgetKeys.length === 0 && !newKey && (
-                     <p className="text-sm text-mute">No keys found.</p>
+                    <p className="text-sm text-mute">No keys found.</p>
                   )}
                 </div>
               )}
 
-              <button 
+              <button
                 onClick={() => createKeyMutation.mutate()}
                 disabled={createKeyMutation.isPending}
                 className="flex items-center gap-xs rounded-pill bg-link px-md py-xs text-sm font-medium text-white hover:opacity-90 mt-md">
-                {createKeyMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin"/> : <Plus className="h-4 w-4" />}
+                {createKeyMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                 Generate New Key
               </button>
-              
+
               <div className="rounded-sm border border-hairline bg-canvas-soft p-md mt-xl">
                 <p className="text-sm text-ink">
                   Add this script tag to your website:
                 </p>
                 <pre className="mt-xs overflow-x-auto rounded-sm bg-canvas p-sm font-mono text-xs text-body">
-{`<script
-  src="https://cdn.smartagent.ai/widget.js"
+                  {`<script
+  src="http://localhost:5000/widget.js"
   data-api-key="YOUR_WIDGET_KEY"
 ></script>`}
                 </pre>

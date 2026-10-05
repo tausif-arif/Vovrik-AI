@@ -11,6 +11,7 @@ declare global {
       "smart-agent-widget": React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement> & {
         "data-tenant"?: string;
         "data-api"?: string;
+        "data-inline"?: string;
       }, HTMLElement>;
     }
   }
@@ -187,6 +188,7 @@ export default function PreviewPage() {
           {error}
         </div>
       ) : apiKey ? (
+        /* @ts-ignore */
         <smart-agent-widget
           data-tenant={apiKey}
           data-api=""

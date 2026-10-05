@@ -136,10 +136,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # origin, which is why the list is explicit.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_default_origins,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Widget-Public-Key", "X-Request-Id"],
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        # allow_origins=settings.cors_default_origins,
+        # allow_credentials=True,
+        # allow_methods=["GET", "POST", "OPTIONS"],
+        # allow_headers=["Content-Type", "Authorization", "X-Widget-Public-Key", "X-Request-Id"],
         expose_headers=["X-Request-Id"],
         max_age=600,
     )

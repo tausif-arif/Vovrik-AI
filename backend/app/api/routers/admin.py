@@ -23,7 +23,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, UploadFile, File,Form
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -38,6 +38,7 @@ from app.models.conversation import Conversation, Message
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.tenant import ApiKey, Tenant, TenantDomain
 from app.models.tracing import ContentGap, ToolCall, Trace, UsageRecord
+
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
 
@@ -986,6 +987,7 @@ async def playground_stream(
 class CrawlRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=1, max_length=2048)
+    tier: Literal["fast", "strong"] = "fast"
 
 @router.post("/crawl")
 async def crawl_website(
@@ -994,41 +996,90 @@ async def crawl_website(
     claims: claims_dep,
     llm: llm_router_dep,
 ) -> dict:
-    """Crawl a website and use LLM to extract business info."""
+    """Crawl a website and use LLM to extract business info. Now attempts to use sitemap.xml!"""
     import httpx
     import re
     import json
+    import asyncio
+    from urllib.parse import urljoin, urlparse
     from app.llm.base import Message
     
+    async def fetch_and_clean(client: httpx.AsyncClient, url: str) -> str:
+        try:
+            resp = await client.get(url, follow_redirects=True)
+            resp.raise_for_status()
+            text = re.sub(r'<(script|style).*?>.*?</\1>', ' ', resp.text, flags=re.DOTALL | re.IGNORECASE)
+            text = re.sub(r'<[^>]+>', ' ', text)
+            return re.sub(r'\s+', ' ', text).strip()
+        except Exception:
+            return ""
+
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(payload.url, follow_redirects=True)
-            resp.raise_for_status()
+            # 1. Fetch homepage
+            home_text = await fetch_and_clean(client, payload.url)
+            all_text = f"HOMEPAGE:\n{home_text}\n\n"
             
-            # Very basic HTML stripping to avoid dependency on BeautifulSoup
-            # Strip script and style tags completely
-            text = re.sub(r'<(script|style).*?>.*?</\1>', ' ', resp.text, flags=re.DOTALL | re.IGNORECASE)
-            # Strip all other tags
-            text = re.sub(r'<[^>]+>', ' ', text)
-            # Normalize whitespace
-            text = re.sub(r'\s+', ' ', text).strip()
+            # 2. Try sitemap
+            parsed = urlparse(payload.url)
+            base_url = f"{parsed.scheme}://{parsed.netloc}"
+            sitemap_url = urljoin(base_url, "/sitemap.xml")
             
-            # LLMs have context limits; the fast model can easily handle 10k chars.
-            text = text[:15000]
+            try:
+                sitemap_resp = await client.get(sitemap_url)
+                if sitemap_resp.status_code == 200:
+                    urls = re.findall(r'<loc>(.*?)</loc>', sitemap_resp.text)
+                else:
+                    raise Exception("Sitemap not found")
+            except Exception:
+                # Fallback to extracting hrefs from homepage HTML
+                try:
+                    resp = await client.get(payload.url, follow_redirects=True)
+                    # Extract relative or absolute hrefs
+                    hrefs = re.findall(r'href=[\'"](.*?)[\'"]', resp.text)
+                    urls = []
+                    for h in hrefs:
+                        if h.startswith('/'):
+                            urls.append(urljoin(base_url, h))
+                        elif h.startswith(base_url):
+                            urls.append(h)
+                except Exception:
+                    urls = []
+
+            # Prioritize high value pages
+            priority_keywords = ['about', 'faq', 'service', 'product', 'contact', 'pricing', 'help']
+            selected_urls = []
+            for u in urls:
+                if u == payload.url or u == base_url or u == base_url + "/": continue
+                lower_u = u.lower()
+                if any(k in lower_u for k in priority_keywords):
+                    if u not in selected_urls:
+                        selected_urls.append(u)
+                if len(selected_urls) >= 4:
+                    break
+            
+            if selected_urls:
+                results = await asyncio.gather(*[fetch_and_clean(client, u) for u in selected_urls])
+                for url, text in zip(selected_urls, results):
+                    if text:
+                        all_text += f"PAGE ({url}):\n{text[:20000]}\n\n"
+
+            # LLMs have context limits, but strong models can handle massive context.
+            final_text = all_text[:120000]
             
         messages = [
-            Message(role="system", content="You are a data extractor for an AI agent builder. Given the text from a business website homepage, extract the following into a valid JSON object:\n"
-                                           "- 'summary': A short 1-sentence summary of the business.\n"
-                                           "- 'services': Array of up to 6 core service names.\n"
-                                           "- 'faqs': A brief 1-sentence summary of typical questions.\n"
-                                           "- 'greeting': A friendly welcome message for the AI agent to say.\n"
-                                           "- 'chips': Array of 3-4 short phrases for quick action buttons (e.g., 'Book Appointment', 'Pricing').\n"
-                                           "- 'contact_message': A pre-filled WhatsApp message template a customer might send to the business.\n"
+            Message(role="system", content="You are an expert data extractor for an AI agent builder. Given the text extracted from multiple pages of a business website, extract the following into a valid JSON object:\n"
+                                           "- 'summary': A highly detailed, comprehensive summary of the business. You MUST write at least 500 words (4-5 long paragraphs) detailing their mission, target audience, core offerings, unique selling points, and any specific policies or contact details mentioned. Do not be brief, write as much detail as possible to serve as the AI agent's primary knowledge base.\n"
+                                           "- 'services': Array of up to 15 core service names or product categories.\n"
+                                           "- 'faqs': A massive, detailed list of actual frequently asked questions and their answers, extracted directly from the text. Extract as much detail as possible. Format as Q&A pairs in a single descriptive text block.\n"
+                                           "- 'greeting': A short, mature, professional human-like greeting for the AI agent to say (e.g. 'Hi, I'm [Name], how can I help you today?'). Keep it under 10 words. Do not use long robotic sentences.\n"
+                                           "- 'chips': Array of 3-4 short phrases for quick action buttons (e.g., 'Book Appointment', 'Pricing', 'Track Order').\n"
+                                           "- 'contact_message': A pre-filled WhatsApp message template a customer might send to the business (e.g. 'Hi, I would like to order...').\n"
                                            "Respond ONLY with a valid JSON object."),
-            Message(role="user", content=f"Text: {text}")
+            Message(role="user", content=f"Website Text Data:\n{final_text}")
         ]
         
-        result = await llm.complete(messages, tier="fast", purpose="general", json_mode=True)
+        result = await llm.complete(messages, tier=payload.tier, purpose="general", json_mode=True)
         data = json.loads(result.text)
         return {
             "summary": data.get("summary", "Could not determine business summary."),
@@ -1047,6 +1098,60 @@ async def crawl_website(
             "chips": ["Contact Us"],
             "contact_message": "Hi! I want to learn more."
         }
+
+
+@router.post("/extract-upload")
+async def extract_upload(
+    session: admin_session,
+    claims: claims_dep,
+    llm: llm_router_dep,
+    file: UploadFile = File(...),
+    tier: Literal["fast", "strong"] = Form("fast"),
+) -> dict:
+    """Extract text from uploaded document and use LLM to extract business info."""
+    import json
+    from app.llm.base import Message
+    from app.services.documents import extract
+    
+    try:
+        content = await file.read()
+        extracted = extract(file.filename or "uploaded_file", content)
+        text = extracted.text[:120000]
+            
+        messages = [
+            Message(role="system", content="You are an expert data extractor for an AI agent builder. Given the text from a business document, extract the following into a valid JSON object:\n"
+                                           "- 'summary': A highly detailed, comprehensive summary of the business. You MUST write at least 500 words (4-5 long paragraphs) detailing their mission, target audience, core offerings, unique selling points, and any specific policies or contact details mentioned. Do not be brief, write as much detail as possible to serve as the AI agent's primary knowledge base.\n"
+                                           "- 'services': Array of up to 15 core service names or product categories.\n"
+                                           "- 'faqs': A massive, detailed list of actual frequently asked questions and their answers, extracted directly from the text. Extract as much detail as possible. Format as Q&A pairs in a single descriptive text block.\n"
+                                           "- 'greeting': A short, mature, professional human-like greeting for the AI agent to say (e.g. 'Hi, I'm [Name], how can I help you today?'). Keep it under 10 words. Do not use long robotic sentences.\n"
+                                           "- 'chips': Array of 3-4 short phrases for quick action buttons (e.g., 'Book Appointment', 'Pricing', 'Track Order').\n"
+                                           "- 'contact_message': A pre-filled WhatsApp message template a customer might send to the business (e.g. 'Hi, I would like to order...').\n"
+                                           "Respond ONLY with a valid JSON object."),
+            Message(role="user", content=f"Text: {text}")
+        ]
+        
+        result = await llm.complete(messages, tier=tier, purpose="general", json_mode=True)
+        data = json.loads(result.text)
+        return {
+            "summary": data.get("summary", "Could not determine business summary."),
+            "services": data.get("services", []),
+            "faqs": data.get("faqs", "No clear FAQs found on the document."),
+            "greeting": data.get("greeting", "Hi! How can I help you today?"),
+            "chips": data.get("chips", ["Contact Us"]),
+            "contact_message": data.get("contact_message", "Hi! I want to learn more."),
+            "extracted_text": text  # return extracted text so frontend can save it as knowledge
+        }
+    except Exception as e:
+        return {
+            "summary": f"Could not process document: {str(e)}",
+            "services": [],
+            "faqs": "Manual entry required.",
+            "greeting": "Hi! How can I help you today?",
+            "chips": ["Contact Us"],
+            "contact_message": "Hi! I want to learn more.",
+            "extracted_text": ""
+        }
+
 
 
 from app.services.insights import generate_insights

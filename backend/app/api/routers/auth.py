@@ -227,6 +227,71 @@ async def post_refresh(
     return _session_response(result)
 
 
+class SwitchTenantRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    tenant_id: uuid.UUID
+
+
+@router.post("/switch", response_model=SessionResponse)
+async def post_switch(
+    request: Request,
+    response: Response,
+    payload: SwitchTenantRequest,
+    session: bypass_session_dep,
+    settings: settings_dep,
+    sa_refresh: str | None = Cookie(default=None, alias=REFRESH_COOKIE),
+) -> SessionResponse:
+    """Switch context to a different tenant without re-entering password."""
+    if not sa_refresh:
+        raise Unauthorized("a refresh token is required")
+
+    from app.models.tenant import RefreshToken
+    from app.models.identity import Membership, User
+
+    token_hash = hash_refresh_token(sa_refresh)
+    result = await session.execute(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    )
+    stored = result.scalar_one_or_none()
+    if stored is None or stored.revoked_at is not None or stored.expires_at <= datetime.now(UTC):
+        raise Unauthorized("invalid session")
+
+    user_result = await session.execute(select(User).where(User.id == stored.user_id))
+    user = user_result.scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise Unauthorized("account is not usable")
+
+    membership = await session.execute(
+        select(Membership).where(
+            Membership.user_id == user.id, Membership.tenant_id == payload.tenant_id
+        )
+    )
+    row = membership.scalar_one_or_none()
+    if row is None and not user.is_internal_admin:
+        raise Unauthorized("membership no longer exists or access denied")
+    
+    role = row.role if row else None
+
+    # Revoke old session and issue new one for the new tenant
+    stored.revoked_at = datetime.now(UTC)
+    
+    auth_result = await _issue_session(
+        settings,
+        session,
+        user,
+        payload.tenant_id,
+        role,
+        request.headers.get("user-agent"),
+        _client_ip_hash(request, settings.visitor_hash_salt),
+        family_id=stored.family_id,
+    )
+    await session.commit()
+    
+    max_age = settings.refresh_token_ttl_days * 86400
+    _set_refresh_cookie(response, auth_result.refresh_token, max_age, settings.is_production)
+    return _session_response(auth_result)
+
+
 @router.post("/logout", status_code=204)
 async def post_logout(
     request: Request,
@@ -264,6 +329,90 @@ class MeResponse(BaseModel):
     tenant_id: uuid.UUID | None
     role: str | None
     is_internal_admin: bool
+
+
+class TenantResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    role: str
+
+
+@router.get("/my-tenants", response_model=list[TenantResponse])
+async def get_my_tenants(
+    session: bypass_session_dep,
+    claims: claims_dep,
+) -> list[TenantResponse]:
+    """List all tenants this user belongs to."""
+    from app.models.identity import Membership
+    from app.models.tenant import Tenant
+    
+    stmt = (
+        select(Tenant.id, Tenant.name, Tenant.slug, Membership.role)
+        .join(Membership, Membership.tenant_id == Tenant.id)
+        .where(Membership.user_id == claims.user_id)
+        .order_by(Tenant.name)
+    )
+    result = await session.execute(stmt)
+    rows = result.all()
+    
+    return [
+        TenantResponse(id=row.id, name=row.name, slug=row.slug, role=row.role)
+        for row in rows
+    ]
+
+
+class CreateTenantRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    tenant_name: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/my-tenants", response_model=TenantResponse)
+async def post_create_tenant(
+    payload: CreateTenantRequest,
+    session: bypass_session_dep,
+    claims: claims_dep,
+) -> TenantResponse:
+    """Create a new tenant (agent workspace) for the current user."""
+    from app.models.identity import Membership
+    from app.models.tenant import Tenant
+    from app.api.routers.auth import slugify_tenant_name, _brand_colour
+
+    slug = slugify_tenant_name(payload.tenant_name).strip().lower()
+    taken = await session.execute(select(Tenant).where(Tenant.slug == slug))
+    if taken.scalar_one_or_none() is not None:
+        slug = f"{slug}-{str(uuid.uuid4())[:8]}"
+
+    tenant_settings = {
+        "business_name": payload.tenant_name.strip(),
+        "greeting": f"Hi! Ask {payload.tenant_name.strip()} anything about our products and services.",
+        "tone": "friendly and helpful",
+        "languages": ["en"],
+        "chips": [],
+        "actions": [{"id": "call_us", "label": "Call us", "kind": "phone", "value": ""}],
+        "brand_color": _brand_colour(None),
+    }
+
+    new_tenant = Tenant(
+        id=uuid.uuid4(),
+        slug=slug,
+        name=payload.tenant_name.strip(),
+        vertical_pack_slug="sales",
+        status="active",
+        settings=tenant_settings,
+    )
+    session.add(new_tenant)
+    await session.flush()
+
+    session.add(Membership(user_id=claims.user_id, tenant_id=new_tenant.id, role="owner"))
+    await session.commit()
+
+    return TenantResponse(
+        id=new_tenant.id,
+        name=new_tenant.name,
+        slug=new_tenant.slug,
+        role="owner"
+    )
 
 
 @router.get("/me", response_model=MeResponse)

@@ -1,9 +1,10 @@
 "use client";
 
-import { ReactNode, useState } from "react";
+import { ReactNode, useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { MessageSquare, BookOpen, Palette, Settings, LogOut, Home, TestTube, Sparkles } from "lucide-react";
+import { MessageSquare, BookOpen, Palette, Settings, LogOut, Home, TestTube, Sparkles, ChevronDown, Plus, Loader2 } from "lucide-react";
 import { useSession } from "../../../auth/hooks/useSession";
+import { fetchApi } from "../../../../lib/api";
 import Playground from "../Playground";
 import CommandPalette from "../CommandPalette";
 
@@ -21,11 +22,68 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Settings", path: "/dashboard/settings", icon: <Settings className="h-5 w-5" /> },
 ];
 
+interface Tenant {
+  id: string;
+  name: string;
+  slug: string;
+  role: string;
+}
+
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, signOut } = useSession();
   const [playgroundOpen, setPlaygroundOpen] = useState(false);
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [newAgentName, setNewAgentName] = useState("");
+  const [isCreating, setIsCreating] = useState(false);
+
+  useEffect(() => {
+    async function fetchTenants() {
+      try {
+        const data = await fetchApi("/auth/my-tenants");
+        setTenants(data);
+      } catch (err) {
+        console.error("Failed to load tenants", err);
+      }
+    }
+    if (user) fetchTenants();
+  }, [user]);
+
+  const switchTenant = async (tenantId: string) => {
+    try {
+      await fetchApi("/auth/switch", {
+        method: "POST",
+        body: JSON.stringify({ tenant_id: tenantId }),
+      });
+      setIsDropdownOpen(false);
+      // Reload page to re-fetch all tenant-scoped data
+      window.location.href = "/dashboard/home";
+    } catch (err) {
+      alert("Failed to switch agent workspace.");
+    }
+  };
+
+  const createAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAgentName.trim()) return;
+    setIsCreating(true);
+    try {
+      const data = await fetchApi("/auth/my-tenants", {
+        method: "POST",
+        body: JSON.stringify({ tenant_name: newAgentName })
+      });
+      setTenants([...tenants, data]);
+      await switchTenant(data.id);
+    } catch (err) {
+      alert("Failed to create agent");
+      setIsCreating(false);
+    }
+  };
+
+  const currentTenant = tenants.find(t => t.id === user?.tenant_id) || { name: "Smart Agent", slug: "" };
 
   return (
     <>
@@ -35,9 +93,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <div className="md:hidden flex items-center justify-between border-b border-hairline bg-canvas p-md shrink-0 z-20">
           <div className="flex items-center gap-sm">
             <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-link text-white font-bold">
-              SA
+              {currentTenant.name.substring(0, 2).toUpperCase()}
             </div>
-            <h1 className="text-lg font-semibold text-ink">Smart Agent</h1>
+            <h1 className="text-lg font-semibold text-ink">{currentTenant.name}</h1>
           </div>
           <button 
             onClick={() => setPlaygroundOpen(true)} 
@@ -49,15 +107,51 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
         {/* Desktop Sidebar */}
         <aside className="hidden md:flex w-64 flex-shrink-0 flex-col border-r border-hairline bg-canvas relative z-20">
-          {/* Logo */}
-          <div className="border-b border-hairline p-lg shrink-0 flex items-center gap-sm">
-            <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-link text-white font-bold">
-              SA
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold text-ink leading-none">Smart Agent</h1>
-              <p className="mt-xxs text-xs text-mute">Admin Dashboard</p>
-            </div>
+          {/* Logo / Tenant Switcher */}
+          <div className="border-b border-hairline p-md shrink-0 relative">
+            <button 
+              onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+              className="flex items-center justify-between w-full p-xs hover:bg-canvas-soft rounded-sm transition-colors text-left"
+            >
+              <div className="flex items-center gap-sm truncate">
+                <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-link text-white font-bold shrink-0">
+                  {currentTenant.name.substring(0, 2).toUpperCase()}
+                </div>
+                <div className="truncate">
+                  <h1 className="text-sm font-semibold text-ink leading-none truncate">{currentTenant.name}</h1>
+                  <p className="mt-xxs text-xs text-mute truncate">Admin Dashboard</p>
+                </div>
+              </div>
+              <ChevronDown className="h-4 w-4 text-mute shrink-0" />
+            </button>
+            
+            {/* Dropdown Menu */}
+            {isDropdownOpen && (
+              <div className="absolute top-full left-md right-md mt-1 bg-white rounded-lg shadow-xl border border-hairline overflow-hidden z-[100]">
+                <div className="max-h-60 overflow-y-auto p-1">
+                  {tenants.map(t => (
+                    <button
+                      key={t.id}
+                      onClick={() => switchTenant(t.id)}
+                      className={`w-full text-left px-sm py-2 text-sm rounded-sm transition-colors flex items-center justify-between ${
+                        t.id === user?.tenant_id ? 'bg-link/10 text-link font-medium' : 'hover:bg-canvas-soft text-ink'
+                      }`}
+                    >
+                      <span className="truncate">{t.name}</span>
+                      {t.id === user?.tenant_id && <Sparkles className="h-3 w-3" />}
+                    </button>
+                  ))}
+                </div>
+                <div className="border-t border-hairline p-1">
+                  <button 
+                    onClick={() => { setIsDropdownOpen(false); setIsCreateModalOpen(true); }}
+                    className="w-full text-left px-sm py-2 text-sm text-link hover:bg-canvas-soft rounded-sm transition-colors flex items-center gap-xs font-medium"
+                  >
+                    <Plus className="h-4 w-4" /> Create New Agent
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Navigation */}
@@ -161,6 +255,49 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
       <Playground isOpen={playgroundOpen} onClose={() => setPlaygroundOpen(false)} />
       <CommandPalette />
+      
+      {/* Create Agent Modal */}
+      {isCreateModalOpen && (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-ink/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl bg-canvas p-6 shadow-2xl">
+            <h2 className="text-xl font-bold text-ink mb-2">Create New Agent</h2>
+            <p className="text-sm text-body mb-6">Create a new workspace for another business or website.</p>
+            
+            <form onSubmit={createAgent}>
+              <div className="mb-6">
+                <label className="block text-sm font-semibold text-ink mb-1">Business Name</label>
+                <input
+                  type="text"
+                  value={newAgentName}
+                  onChange={(e) => setNewAgentName(e.target.value)}
+                  placeholder="e.g. Acme Corp"
+                  className="w-full rounded-md border border-hairline px-3 py-2 text-ink focus:border-link focus:outline-none"
+                  autoFocus
+                  disabled={isCreating}
+                />
+              </div>
+              <div className="flex gap-3 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="px-4 py-2 text-sm font-medium text-body hover:text-ink"
+                  disabled={isCreating}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!newAgentName.trim() || isCreating}
+                  className="flex items-center gap-2 rounded-full bg-link px-4 py-2 text-sm font-semibold text-white hover:bg-link-deep disabled:opacity-50"
+                >
+                  {isCreating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  Create Agent
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </>
   );
 }
