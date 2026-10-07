@@ -1,5 +1,5 @@
-import SettingsPanel from "../../../features/settings/components/SettingsPanel";
+import { SettingsScreen } from "../../../features/settings/screens/SettingsScreen";
 
 export default function SettingsPage() {
-  return <SettingsPanel />;
+  return <SettingsScreen />;
 }

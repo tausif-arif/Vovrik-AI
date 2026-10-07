@@ -1,5 +1,5 @@
-import ConversationList from "../../../features/conversations/components/ConversationList";
+import { ConversationsScreen } from "../../../features/conversations/screens/ConversationsScreen";
 
 export default function ConversationsPage() {
-  return <ConversationList />;
+  return <ConversationsScreen />;
 }

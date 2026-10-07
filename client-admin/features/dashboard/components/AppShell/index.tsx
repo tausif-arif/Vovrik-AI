@@ -2,7 +2,21 @@
 
 import { ReactNode, useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { MessageSquare, BookOpen, Palette, Settings, LogOut, Home, TestTube, Sparkles, ChevronDown, Plus, Loader2 } from "lucide-react";
+import { 
+  MessageSquare, 
+  BookOpen, 
+  Palette, 
+  Settings, 
+  LogOut, 
+  Home, 
+  Sparkles, 
+  ChevronDown, 
+  Plus, 
+  Loader2, 
+  ExternalLink,
+  Bot,
+  Activity
+} from "lucide-react";
 import { useSession } from "../../../auth/hooks/useSession";
 import { fetchApi } from "../../../../lib/api";
 import Playground from "../Playground";
@@ -12,14 +26,15 @@ interface NavItem {
   label: string;
   path: string;
   icon: ReactNode;
+  badge?: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: "Home", path: "/dashboard/home", icon: <Home className="h-5 w-5" /> },
-  { label: "Conversations", path: "/dashboard/conversations", icon: <MessageSquare className="h-5 w-5" /> },
-  { label: "Train", path: "/dashboard/train", icon: <BookOpen className="h-5 w-5" /> },
-  { label: "Design", path: "/dashboard/design", icon: <Palette className="h-5 w-5" /> },
-  { label: "Settings", path: "/dashboard/settings", icon: <Settings className="h-5 w-5" /> },
+  { label: "Overview", path: "/dashboard/home", icon: <Home className="h-4 w-4" /> },
+  { label: "Conversations", path: "/dashboard/conversations", icon: <MessageSquare className="h-4 w-4" /> },
+  { label: "Train & Catalog", path: "/dashboard/train", icon: <BookOpen className="h-4 w-4" /> },
+  { label: "Widget Studio", path: "/dashboard/design", icon: <Palette className="h-4 w-4" /> },
+  { label: "Settings", path: "/dashboard/settings", icon: <Settings className="h-4 w-4" /> },
 ];
 
 interface Tenant {
@@ -59,10 +74,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
         body: JSON.stringify({ tenant_id: tenantId }),
       });
       setIsDropdownOpen(false);
-      // Reload page to re-fetch all tenant-scoped data
       window.location.href = "/dashboard/home";
     } catch (err) {
-      alert("Failed to switch agent workspace.");
+      alert("Failed to switch workspace.");
     }
   };
 
@@ -83,204 +97,242 @@ export default function AppShell({ children }: { children: ReactNode }) {
     }
   };
 
-  const currentTenant = tenants.find(t => t.id === user?.tenant_id) || { name: "Aqvyn", slug: "" };
+  const currentTenant = tenants.find(t => t.id === user?.tenant_id) || { name: "My Agent", slug: "" };
 
   return (
     <>
-      <div className="flex h-screen overflow-hidden bg-canvas-soft flex-col md:flex-row">
+      <div className="flex h-screen overflow-hidden bg-canvas-soft flex-col md:flex-row text-ink font-sans">
         
         {/* Mobile Header (Top) */}
-        <div className="md:hidden flex items-center justify-between border-b border-hairline bg-canvas p-md shrink-0 z-20">
-          <div className="flex items-center gap-sm">
-            <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-link text-white font-bold">
+        <header className="md:hidden flex items-center justify-between bg-canvas px-4 py-3 border-b border-hairline shrink-0 z-30">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary text-on-primary font-bold text-xs border-b border-hairline">
               {currentTenant.name.substring(0, 2).toUpperCase()}
             </div>
-            <h1 className="text-lg font-semibold text-ink">{currentTenant.name}</h1>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-bold text-ink leading-none">{currentTenant.name}</span>
+                <span className="flex h-2 w-2 rounded-full bg-success" title="Agent Live" />
+              </div>
+              <span className="text-[10px] text-mute font-medium leading-none">Autonomous Agent</span>
+            </div>
           </div>
-          <button 
-            onClick={() => setPlaygroundOpen(true)} 
-            className="flex items-center justify-center rounded-full bg-canvas-soft p-xs text-ink transition-colors hover:bg-canvas-soft-2"
-          >
-            <TestTube className="h-5 w-5" />
-          </button>
-        </div>
+
+          <div className="flex items-center gap-2">
+            <button 
+              onClick={() => setPlaygroundOpen(true)} 
+              className="flex items-center gap-1 rounded-sm bg-primary text-on-primary px-2.5 py-1.5 text-xs font-semibold border-b border-hairline hover:bg-primary-hover transition-colors"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Test Agent</span>
+            </button>
+          </div>
+        </header>
 
         {/* Desktop Sidebar */}
-        <aside className="hidden md:flex w-64 flex-shrink-0 flex-col border-r border-hairline bg-canvas relative z-20">
-          {/* Logo / Tenant Switcher */}
-          <div className="border-b border-hairline p-md shrink-0 relative">
+        <aside className="hidden md:flex w-64 flex-shrink-0 flex-col bg-canvas border-r border-hairline relative z-20">
+          
+          {/* Workspace Switcher */}
+          <div className="p-3.5 shrink-0 relative">
             <button 
               onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-              className="flex items-center justify-between w-full p-xs hover:bg-canvas-soft rounded-sm transition-colors text-left"
+              className="flex items-center justify-between w-full p-2 hover:bg-canvas-soft rounded-md transition-colors text-left"
             >
-              <div className="flex items-center gap-sm truncate">
-                <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-link text-white font-bold shrink-0">
+              <div className="flex items-center gap-2.5 truncate">
+                <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary text-on-primary font-bold text-xs shrink-0 border-b border-hairline">
                   {currentTenant.name.substring(0, 2).toUpperCase()}
                 </div>
                 <div className="truncate">
-                  <h1 className="text-sm font-semibold text-ink leading-none truncate">{currentTenant.name}</h1>
-                  <p className="mt-xxs text-xs text-mute truncate">Admin Dashboard</p>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-ink leading-none truncate">{currentTenant.name}</span>
+                    <span className="flex h-1.5 w-1.5 rounded-full bg-success shrink-0" title="Online" />
+                  </div>
+                  <p className="mt-1 text-xs text-mute font-medium leading-none">AI Agent Workspace</p>
                 </div>
               </div>
               <ChevronDown className="h-4 w-4 text-mute shrink-0" />
             </button>
             
-            {/* Dropdown Menu */}
+            {/* Workspace Dropdown */}
             {isDropdownOpen && (
-              <div className="absolute top-full left-md right-md mt-1 bg-white rounded-lg shadow-xl border border-hairline overflow-hidden z-[100]">
-                <div className="max-h-60 overflow-y-auto p-1">
+              <div className="absolute top-full left-3.5 right-3.5 mt-1 bg-canvas rounded-lg border border-hairline overflow-hidden z-[100] animate-in fade-in duration-150">
+                <div className="p-2 border-b border-hairline">
+                  <span className="text-[10px] font-semibold text-mute uppercase tracking-wider px-2">Workspaces</span>
+                </div>
+                <div className="max-h-56 overflow-y-auto p-1 space-y-0.5">
                   {tenants.map(t => (
                     <button
                       key={t.id}
                       onClick={() => switchTenant(t.id)}
-                      className={`w-full text-left px-sm py-2 text-sm rounded-sm transition-colors flex items-center justify-between ${
-                        t.id === user?.tenant_id ? 'bg-link/10 text-link font-medium' : 'hover:bg-canvas-soft text-ink'
+                      className={`w-full text-left px-2.5 py-2 text-xs rounded-sm transition-colors flex items-center justify-between ${
+                        t.id === user?.tenant_id ? 'bg-canvas-soft text-ink font-semibold' : 'hover:bg-canvas-soft text-body hover:text-ink'
                       }`}
                     >
-                      <span className="truncate">{t.name}</span>
-                      {t.id === user?.tenant_id && <Sparkles className="h-3 w-3" />}
+                      <div className="flex items-center gap-2 truncate">
+                        <span className="truncate">{t.name}</span>
+                        {t.id === user?.tenant_id && (
+                          <span className="rounded-full bg-success/15 px-1.5 py-0.2 text-[9px] font-medium text-success">Active</span>
+                        )}
+                      </div>
                     </button>
                   ))}
                 </div>
                 <div className="border-t border-hairline p-1">
                   <button 
                     onClick={() => { setIsDropdownOpen(false); setIsCreateModalOpen(true); }}
-                    className="w-full text-left px-sm py-2 text-sm text-link hover:bg-canvas-soft rounded-sm transition-colors flex items-center gap-xs font-medium"
+                    className="w-full text-left px-2.5 py-2 text-xs text-ink hover:bg-canvas-soft rounded-sm transition-colors flex items-center gap-1.5 font-medium"
                   >
-                    <Plus className="h-4 w-4" /> Create New Agent
+                    <Plus className="h-3.5 w-3.5 text-primary" /> Create New Workspace
                   </button>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Navigation */}
-          <nav className="flex-1 overflow-y-auto p-sm space-y-xxs">
+          <div className="px-3.5 pb-2">
+            <button
+              onClick={() => setPlaygroundOpen(true)}
+              className="w-full flex items-center justify-center gap-2 rounded-sm bg-primary text-on-primary py-2 text-xs font-semibold hover:bg-primary-hover active:scale-[0.99] transition-all cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Test Live Agent</span>
+            </button>
+          </div>
+
+          {/* Navigation Links */}
+          <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1">
             {NAV_ITEMS.map((item) => {
               const isActive = pathname === item.path;
               return (
                 <button
                   key={item.path}
                   onClick={() => router.push(item.path)}
-                  className={`group relative flex w-full items-center gap-sm rounded-sm px-sm py-xs text-left transition-colors ${
+                  className={`group flex w-full items-center justify-between rounded-sm px-3 py-2 text-left transition-all ${
                     isActive
-                      ? "bg-canvas-soft text-ink"
-                      : "text-body hover:bg-canvas-soft hover:text-ink"
+                      ? "bg-canvas-soft text-ink font-semibold border-b border-hairline"
+                      : "text-body hover:bg-canvas-soft-2 hover:text-ink font-medium"
                   }`}
                 >
+                  <div className="flex items-center gap-2.5">
+                    <span className={isActive ? "text-primary" : "text-mute group-hover:text-ink transition-colors"}>
+                      {item.icon}
+                    </span>
+                    <span className="text-xs">{item.label}</span>
+                  </div>
                   {isActive && (
-                    <div className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r bg-ink" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary" />
                   )}
-                  <div className={isActive ? "ml-xs" : ""}>{item.icon}</div>
-                  <span className="text-sm font-medium">{item.label}</span>
                 </button>
               );
             })}
 
-            <div className="pt-md pb-xs">
-              <div className="h-px w-full bg-hairline"></div>
+            <div className="pt-3 pb-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-mute px-3">Live Tools</span>
             </div>
 
-            {/* Setup Wizard Button */}
-            <button
-              onClick={() => router.push("/onboarding")}
-              className="group flex w-full items-center gap-sm rounded-sm bg-canvas px-sm py-xs text-left text-ink transition-colors border border-hairline hover:bg-canvas-soft"
-            >
-              <Sparkles className="h-5 w-5 text-link" />
-              <span className="text-sm font-medium">Setup Wizard</span>
-            </button>
-
-            {/* Playground Button */}
-            <button
-              onClick={() => setPlaygroundOpen(true)}
-              className="group flex w-full items-center gap-sm rounded-sm border border-dashed border-hairline-strong bg-canvas px-sm py-xs text-left text-body transition-colors hover:border-ink hover:text-ink mt-xs"
-            >
-              <TestTube className="h-5 w-5" />
-              <span className="text-sm font-medium">Playground</span>
-            </button>
-
-            {/* Live Preview Button */}
+            {/* Quick Links */}
             <a
               href="/preview"
               target="_blank"
               rel="noopener noreferrer"
-              className="group flex w-full items-center gap-sm rounded-sm border border-dashed border-hairline-strong bg-canvas px-sm py-xs text-left text-body transition-colors hover:border-ink hover:text-ink mt-xs"
+              className="group flex w-full items-center justify-between rounded-sm px-3 py-2 text-left text-body hover:bg-canvas-soft-2 hover:text-ink transition-colors text-xs font-medium"
             >
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-              </svg>
-              <span className="text-sm font-medium">Live Preview</span>
+              <div className="flex items-center gap-2.5">
+                <ExternalLink className="h-4 w-4 text-mute group-hover:text-ink" />
+                <span>Website Preview</span>
+              </div>
+              <span className="text-[10px] text-mute group-hover:text-ink">↗</span>
             </a>
+
+            <button
+              onClick={() => router.push("/onboarding")}
+              className="group flex w-full items-center justify-between rounded-sm px-3 py-2 text-left text-body hover:bg-canvas-soft-2 hover:text-ink transition-colors text-xs font-medium"
+            >
+              <div className="flex items-center gap-2.5">
+                <Bot className="h-4 w-4 text-mute group-hover:text-ink" />
+                <span>Setup Wizard</span>
+              </div>
+            </button>
           </nav>
 
-          {/* User */}
-          <div className="border-t border-hairline p-sm shrink-0">
-            <div className="rounded-sm bg-canvas-soft p-sm border border-transparent hover:border-hairline transition-colors">
-              <p className="text-sm font-medium text-ink truncate">{user?.email}</p>
-              <button
-                onClick={() => signOut()}
-                className="mt-xs flex items-center gap-xs text-xs text-body hover:text-ink transition-colors"
-              >
-                <LogOut className="h-3 w-3" />
-                Sign out
-              </button>
+          {/* Sidebar Footer / User */}
+          <div className="p-3 shrink-0 border-t border-hairline">
+            <div className="rounded-md bg-canvas-soft p-2.5">
+              <div className="flex items-center justify-between">
+                <div className="truncate pr-2">
+                  <p className="text-xs font-bold text-ink truncate">{user?.email}</p>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <span className="flex h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="text-[10px] text-mute">AI Model Ready</span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => signOut()}
+                  className="rounded p-1 text-mute hover:text-ink hover:bg-canvas-soft-2 transition-colors cursor-pointer"
+                  title="Sign out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
         </aside>
 
-        {/* Main content */}
-        <main className="flex-1 overflow-y-auto relative z-10 pb-[65px] md:pb-0 bg-canvas-soft">
+        {/* Main Content Area */}
+        <main className="flex-1 overflow-y-auto relative z-10 pb-[70px] md:pb-0 bg-canvas-soft">
           {children}
         </main>
 
-        {/* Mobile Bottom Nav */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 border-t border-hairline bg-canvas flex items-center justify-around px-sm py-xs z-30 pb-safe">
-            {NAV_ITEMS.map(item => {
-               const isActive = pathname === item.path;
-               return (
-                 <button 
-                   key={item.path}
-                   onClick={() => router.push(item.path)} 
-                   className={`flex flex-col items-center justify-center p-xs min-w-[64px] rounded-sm transition-colors ${
-                     isActive ? "text-link" : "text-body hover:text-ink"
-                   }`}
-                 >
-                   {item.icon}
-                   <span className="text-[10px] mt-1 font-medium">{item.label}</span>
-                 </button>
-               )
-            })}
+        {/* Mobile-First Bottom Nav Bar */}
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-canvas border-t border-hairline flex items-center justify-around px-2 py-1.5 z-40 pb-safe">
+          {NAV_ITEMS.map((item) => {
+            const isActive = pathname === item.path;
+            return (
+              <button
+                key={item.path}
+                onClick={() => router.push(item.path)}
+                className={`flex flex-col items-center justify-center py-1 px-2 min-w-[56px] rounded-sm transition-all ${
+                  isActive ? "text-ink font-bold" : "text-mute hover:text-ink font-medium"
+                }`}
+              >
+                <div className={`p-1 rounded-sm ${isActive ? "text-primary" : ""}`}>
+                  {item.icon}
+                </div>
+                <span className="text-[10px] leading-tight">{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
       </div>
 
       <Playground isOpen={playgroundOpen} onClose={() => setPlaygroundOpen(false)} />
       <CommandPalette />
       
-      {/* Create Agent Modal */}
+      {/* Create Workspace Modal */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-ink/50 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl bg-canvas p-6 shadow-2xl">
-            <h2 className="text-xl font-bold text-ink mb-2">Create New Agent</h2>
-            <p className="text-sm text-body mb-6">Create a new workspace for another business or website.</p>
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/30 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-md rounded-lg bg-canvas p-6 border border-hairline">
+            <h2 className="text-lg font-bold text-ink">Create New Workspace</h2>
+            <p className="mt-1 text-xs text-body">Provision an independent AI Agent for a new domain or product line.</p>
             
-            <form onSubmit={createAgent}>
-              <div className="mb-6">
-                <label className="block text-sm font-semibold text-ink mb-1">Business Name</label>
+            <form onSubmit={createAgent} className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1.5">Workspace / Business Name</label>
                 <input
                   type="text"
                   value={newAgentName}
                   onChange={(e) => setNewAgentName(e.target.value)}
-                  placeholder="e.g. Acme Corp"
-                  className="w-full rounded-md border border-hairline px-3 py-2 text-ink focus:border-link focus:outline-none"
+                  placeholder="e.g. Acme SaaS"
+                  className="w-full rounded-sm bg-canvas px-3.5 py-2 text-sm text-ink border-b border-hairline placeholder:text-mute focus:outline-none focus:ring-2 focus:ring-primary/25"
                   autoFocus
                   disabled={isCreating}
                 />
               </div>
-              <div className="flex gap-3 justify-end">
+              <div className="flex gap-2 justify-end pt-2">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-body hover:text-ink"
+                  className="px-3.5 py-2 text-xs font-semibold text-body hover:text-ink transition-colors cursor-pointer"
                   disabled={isCreating}
                 >
                   Cancel
@@ -288,10 +340,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 <button
                   type="submit"
                   disabled={!newAgentName.trim() || isCreating}
-                  className="flex items-center gap-2 rounded-full bg-link px-4 py-2 text-sm font-semibold text-white hover:bg-link-deep disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-sm bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover transition-all disabled:opacity-50 cursor-pointer"
                 >
-                  {isCreating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                  Create Agent
+                  {isCreating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                  Create Workspace
                 </button>
               </div>
             </form>

@@ -1,19 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Search, Edit2, Trash2, Loader2 } from "lucide-react";
+import { Plus, Search, Trash2, Loader2, X, ShoppingBag, Sparkles } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { fetchApi } from "../../../../lib/api";
-
-interface CatalogItem {
-  id: string;
-  name: string;
-  description: string;
-  price?: number;
-  category: string;
-  meta?: Record<string, any>;
-}
+import { useCatalogQuery } from "../../query/queries";
+import { useCreateCatalogMutation, useDeleteCatalogMutation } from "../../query/mutations";
 
 export default function CatalogManager() {
   const [search, setSearch] = useState("");
@@ -21,45 +12,24 @@ export default function CatalogManager() {
   
   const [newItemName, setNewItemName] = useState("");
   const [newItemDescription, setNewItemDescription] = useState("");
-  const [newItemCategory, setNewItemCategory] = useState("");
+  const [newItemCategory, setNewItemCategory] = useState("Product");
   const [newItemPrice, setNewItemPrice] = useState("");
 
-  const queryClient = useQueryClient();
-
-  const { data: items = [], isLoading } = useQuery<CatalogItem[]>({
-    queryKey: ["catalog"],
-    queryFn: () => fetchApi("/admin/catalog"),
+  const { data: items = [], isLoading } = useCatalogQuery();
+  const createMutation = useCreateCatalogMutation(() => {
+    setIsAddDialogOpen(false);
+    setNewItemName("");
+    setNewItemDescription("");
+    setNewItemPrice("");
   });
-
-  const createMutation = useMutation({
-    mutationFn: (item: { name: string; description: string; category: string; price?: number }) =>
-      fetchApi("/admin/catalog", {
-        method: "POST",
-        body: JSON.stringify(item),
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["catalog"] });
-      setIsAddDialogOpen(false);
-      setNewItemName("");
-      setNewItemDescription("");
-      setNewItemCategory("");
-      setNewItemPrice("");
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) =>
-      fetchApi(`/admin/catalog/${id}`, { method: "DELETE" }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["catalog"] });
-    },
-  });
+  const deleteMutation = useDeleteCatalogMutation();
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newItemName.trim()) return;
     createMutation.mutate({
-      name: newItemName,
-      description: newItemDescription,
+      name: newItemName.trim(),
+      description: newItemDescription.trim(),
       category: newItemCategory,
       price: newItemPrice ? parseFloat(newItemPrice) : undefined,
     });
@@ -68,165 +38,202 @@ export default function CatalogManager() {
   const filteredItems = items.filter(
     (item) =>
       item.name.toLowerCase().includes(search.toLowerCase()) ||
-      item.description.toLowerCase().includes(search.toLowerCase())
+      item.description?.toLowerCase().includes(search.toLowerCase())
   );
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="border-b border-hairline bg-canvas p-lg">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-display-md text-ink">Catalog</h1>
-            <p className="mt-xs text-sm text-body">Manage your products and services</p>
+    <div className="flex h-full flex-col bg-canvas-soft overflow-hidden">
+      {/* Subheader & Controls */}
+      <div className="p-4 md:px-8 border-b border-hairline bg-canvas shrink-0">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-mute" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search products, services, or plans..."
+              className="w-full h-9 rounded-sm bg-canvas border border-hairline pl-9 pr-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink transition-all"
+            />
           </div>
-          <Dialog.Root open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-            <Dialog.Trigger asChild>
-              <button className="flex items-center gap-xs rounded-pill bg-link px-md py-xs text-sm font-medium text-white transition-opacity hover:opacity-90">
-                <Plus className="h-4 w-4" />
-                Add Item
-              </button>
-            </Dialog.Trigger>
-            <Dialog.Portal>
-              <Dialog.Overlay className="fixed inset-0 bg-ink/20 backdrop-blur-sm" />
-              <Dialog.Content className="fixed left-1/2 top-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg bg-canvas p-xl shadow-lg">
-                <Dialog.Title className="text-display-sm text-ink">Add Catalog Item</Dialog.Title>
-                <Dialog.Description className="mt-xs text-sm text-body">
-                  Add a new product or service to your catalog
-                </Dialog.Description>
 
-                <form onSubmit={handleCreate} className="mt-lg space-y-md">
-                  <div>
-                    <label className="block text-sm font-medium text-ink">Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={newItemName}
-                      onChange={(e) => setNewItemName(e.target.value)}
-                      className="mt-xs w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-                      placeholder="Package name"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink">Description</label>
-                    <textarea
-                      rows={3}
-                      required
-                      value={newItemDescription}
-                      onChange={(e) => setNewItemDescription(e.target.value)}
-                      className="mt-xs w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-                      placeholder="Describe this item"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink">Category</label>
-                    <input
-                      type="text"
-                      required
-                      value={newItemCategory}
-                      onChange={(e) => setNewItemCategory(e.target.value)}
-                      className="mt-xs w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-                      placeholder="e.g., tour, hotel, package"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-ink">Price</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={newItemPrice}
-                      onChange={(e) => setNewItemPrice(e.target.value)}
-                      className="mt-xs w-full rounded-sm border border-hairline bg-canvas px-sm py-xs text-sm text-ink focus:border-ink focus:outline-none"
-                      placeholder="0.00"
-                    />
-                  </div>
-
-                  <div className="mt-xl flex justify-end gap-sm">
-                    <Dialog.Close asChild>
-                      <button type="button" className="rounded-pill px-md py-xs text-sm font-medium text-body hover:bg-canvas-soft">
-                        Cancel
-                      </button>
-                    </Dialog.Close>
-                    <button 
-                      type="submit" 
-                      disabled={createMutation.isPending}
-                      className="flex items-center gap-xs rounded-pill bg-link px-md py-xs text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-                    >
-                      {createMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Add Item
-                    </button>
-                  </div>
-                </form>
-              </Dialog.Content>
-            </Dialog.Portal>
-          </Dialog.Root>
-        </div>
-
-        {/* Search */}
-        <div className="relative mt-lg">
-          <Search className="absolute left-sm top-1/2 h-4 w-4 -translate-y-1/2 text-mute" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search catalog..."
-            className="w-full rounded-pill border border-hairline bg-canvas py-xs pl-xl pr-md text-sm text-ink placeholder:text-mute focus:border-ink focus:outline-none"
-          />
+          <button 
+            onClick={() => setIsAddDialogOpen(true)}
+            className="flex items-center justify-center gap-1.5 rounded-sm bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover transition-all cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add Catalog Offering</span>
+          </button>
         </div>
       </div>
 
-      {/* List */}
-      <div className="flex-1 overflow-y-auto">
-        {isLoading ? (
-          <div className="flex h-full flex-col items-center justify-center p-4xl">
-             <Loader2 className="h-8 w-8 text-link animate-spin" />
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center p-4xl">
-            <div className="rounded-lg bg-canvas-soft p-3xl text-center">
-              <div className="mx-auto mb-md flex h-12 w-12 items-center justify-center rounded-full bg-canvas">
-                <Plus className="h-6 w-6 text-mute" />
-              </div>
-              <p className="text-base font-medium text-ink">No catalog items found</p>
-              <p className="mt-xs text-sm text-body">
-                Add your first product or service to get started
-              </p>
+      {/* Offerings Grid */}
+      <div className="flex-1 overflow-y-auto p-4 md:p-8">
+        <div className="max-w-7xl mx-auto">
+          {isLoading ? (
+            <div className="flex h-48 items-center justify-center">
+              <Loader2 className="h-6 w-6 animate-spin text-mute" />
             </div>
-          </div>
-        ) : (
-          <div className="divide-y divide-hairline">
-            {filteredItems.map((item) => (
-              <div key={item.id} className="p-lg hover:bg-canvas-soft transition-colors">
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-sm">
-                      <h3 className="font-medium text-ink">{item.name}</h3>
-                      <span className="rounded-pill bg-canvas-soft border border-hairline px-sm py-xxs text-xs text-body">
-                        {item.category}
-                      </span>
+          ) : filteredItems.length === 0 ? (
+            <div className="rounded-lg bg-canvas border border-hairline p-10 text-center max-w-md mx-auto my-12">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-canvas-soft border border-hairline">
+                <ShoppingBag className="h-5 w-5 text-mute" />
+              </div>
+              <h3 className="text-sm font-bold text-ink">No Catalog Offerings Yet</h3>
+              <p className="mt-1 text-xs text-body leading-relaxed">
+                Add products, services, or pricing tiers so your on-site agent can present interactive cards and convert visitors.
+              </p>
+              <button
+                onClick={() => setIsAddDialogOpen(true)}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-sm bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover transition-all cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add First Offering</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredItems.map((item) => (
+                <div 
+                  key={item.id} 
+                  className="rounded-lg bg-canvas border border-hairline p-4 md:p-5 flex flex-col justify-between hover:border-hairline-strong transition-colors"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-full bg-canvas-soft px-2 py-0.5 text-[10px] font-semibold text-body border border-hairline">
+                          {item.category || "Offering"}
+                        </span>
+                        <span className="rounded-full bg-primary-subtle text-primary px-2 py-0.5 text-[10px] font-semibold flex items-center gap-1">
+                          <Sparkles className="h-2.5 w-2.5" />
+                          <span>AI Active</span>
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => deleteMutation.mutate(item.id)}
+                        disabled={deleteMutation.isPending}
+                        className="p-1 text-mute hover:text-error transition-colors cursor-pointer"
+                        title="Delete offering"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                    <p className="mt-xs text-sm text-body">{item.description}</p>
-                    {item.price && (
-                      <p className="mt-xs text-sm font-medium text-ink">
-                        ${item.price}
-                      </p>
-                    )}
+
+                    <h4 className="text-sm font-bold text-ink line-clamp-1">{item.name}</h4>
+                    <p className="text-xs text-body mt-1 line-clamp-2 leading-relaxed">
+                      {item.description || "No description provided."}
+                    </p>
                   </div>
-                  <div className="flex gap-xs">
-                    <button 
-                      onClick={() => deleteMutation.mutate(item.id)}
-                      disabled={deleteMutation.isPending}
-                      className="rounded-sm p-xs text-body hover:bg-canvas-soft hover:text-error disabled:opacity-50"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+
+                  <div className="mt-4 pt-3 border-t border-hairline flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] text-mute uppercase font-semibold">Pricing</span>
+                      <p className="text-sm font-bold text-ink">
+                        {item.price !== undefined && item.price !== null ? `$${item.price}` : "Custom"}
+                      </p>
+                    </div>
+                    <span className="text-[10px] text-mute font-mono">ID: {item.id.slice(0, 6)}</span>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Add Offering Dialog */}
+      <Dialog.Root open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/25 backdrop-blur-xs animate-in fade-in" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg bg-canvas border border-hairline p-6 animate-in zoom-in-95">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-bold text-ink">Add Catalog Offering</h3>
+              <Dialog.Close asChild>
+                <button className="text-mute hover:text-ink cursor-pointer p-1">
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+
+            <form onSubmit={handleCreate} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1">
+                  Product / Service Name
+                </label>
+                <input
+                  type="text"
+                  value={newItemName}
+                  onChange={(e) => setNewItemName(e.target.value)}
+                  placeholder="e.g. Pro Plan, Strategic Consultation, Dental Cleaning"
+                  className="w-full h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={newItemCategory}
+                    onChange={(e) => setNewItemCategory(e.target.value)}
+                    className="w-full h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink focus:outline-none focus:border-ink"
+                  >
+                    <option value="Product">Product</option>
+                    <option value="Service">Service</option>
+                    <option value="Subscription">Subscription</option>
+                    <option value="Package">Package</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1">
+                    Price (USD)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={newItemPrice}
+                    onChange={(e) => setNewItemPrice(e.target.value)}
+                    placeholder="e.g. 99 (optional)"
+                    className="w-full h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1">
+                  Description & Value Pitch
+                </label>
+                <textarea
+                  rows={3}
+                  value={newItemDescription}
+                  onChange={(e) => setNewItemDescription(e.target.value)}
+                  placeholder="Describe features, target audience, and perks for the agent to recommend..."
+                  className="w-full rounded-sm bg-canvas border border-hairline p-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Dialog.Close asChild>
+                  <button type="button" className="px-3.5 py-2 text-xs font-semibold text-body hover:text-ink cursor-pointer">
+                    Cancel
+                  </button>
+                </Dialog.Close>
+                <button
+                  type="submit"
+                  disabled={createMutation.isPending || !newItemName.trim()}
+                  className="flex items-center gap-1.5 rounded-sm bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover transition-all disabled:opacity-50 cursor-pointer"
+                >
+                  {createMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                  <span>Save to Catalog</span>
+                </button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 }

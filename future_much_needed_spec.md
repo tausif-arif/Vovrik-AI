@@ -1,5 +1,7 @@
 The short version
 
+# add guard rails must important
+
 As an owner, I'd pay for leads and trust, and I'd stay for proof that it's working and effortless upkeep. I would not pay for "AI" itself. Most owners judge the product with five questions:
 
 Will it ever embarrass me in front of a customer?

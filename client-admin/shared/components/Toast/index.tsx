@@ -24,20 +24,28 @@ interface ToastContextValue {
 type ToastListener = (item: ToastItem) => void;
 const toastListeners = new Set<ToastListener>();
 
-export const toast = {
-  success: (title: string, description?: string) => {
+export const toast = Object.assign(
+  (titleOrOptions: string | { title: string; description?: string }) => {
+    const title = typeof titleOrOptions === "string" ? titleOrOptions : titleOrOptions.title;
+    const description = typeof titleOrOptions === "object" ? titleOrOptions.description : undefined;
     const id = Math.random().toString(36).substring(2, 9);
     toastListeners.forEach((fn) => fn({ id, title, description, type: "success" }));
   },
-  error: (title: string, description?: string) => {
-    const id = Math.random().toString(36).substring(2, 9);
-    toastListeners.forEach((fn) => fn({ id, title, description, type: "error" }));
-  },
-  info: (title: string, description?: string) => {
-    const id = Math.random().toString(36).substring(2, 9);
-    toastListeners.forEach((fn) => fn({ id, title, description, type: "info" }));
-  },
-};
+  {
+    success: (title: string, description?: string) => {
+      const id = Math.random().toString(36).substring(2, 9);
+      toastListeners.forEach((fn) => fn({ id, title, description, type: "success" }));
+    },
+    error: (title: string, description?: string) => {
+      const id = Math.random().toString(36).substring(2, 9);
+      toastListeners.forEach((fn) => fn({ id, title, description, type: "error" }));
+    },
+    info: (title: string, description?: string) => {
+      const id = Math.random().toString(36).substring(2, 9);
+      toastListeners.forEach((fn) => fn({ id, title, description, type: "info" }));
+    },
+  }
+);
 
 const ToastContext = createContext<ToastContextValue>({ toast });
 

@@ -21,7 +21,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
         router.replace("/login");
       }
     } else {
-      if (isUnauthRoute && pathname !== "/preview") {
+      if (pathname === "/login" || pathname === "/signup") {
         router.replace("/dashboard/conversations");
       }
     }

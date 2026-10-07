@@ -1,5 +1,5 @@
-import BrandingEditor from "../../../features/design/components/BrandingEditor";
+import { DesignScreen } from "../../../features/design/screens/DesignScreen";
 
 export default function DesignPage() {
-  return <BrandingEditor />;
+  return <DesignScreen />;
 }
