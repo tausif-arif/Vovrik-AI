@@ -84,6 +84,7 @@ CHARS_PER_TOKEN = 4
 
 
 @router.post("/widget/stream", dependencies=[Depends(limit_per_ip)])
+@router.post("/widget/turn", dependencies=[Depends(limit_per_ip)])
 async def stream_turn(
     request: Request,
     payload: ChatRequest,
@@ -101,8 +102,21 @@ async def stream_turn(
     await _check_session_rate_limit(request, widget_session, resolved, settings)
     await conversations.require_budget(session, tenant.id, settings)
 
+    user_display = payload.message
+    for marker in [
+        "\n\n[Selected Product Details:",
+        "\n\n[Inquired Product:",
+        "\n\n[Inquired Service:",
+        "\n\n[Selected Offering:",
+        "\n\n[Offering Details:",
+        "\n\n[Context:",
+    ]:
+        if marker in user_display:
+            user_display = user_display.split(marker)[0].strip()
+    user_display = user_display or payload.message
+
     conversation = await conversations.open_conversation(session, tenant, widget_session)
-    await conversations.append_message(session, conversation, "user", payload.message)
+    await conversations.append_message(session, conversation, "user", user_display)
 
     db_messages = await conversations.recent_messages(session, conversation)
     lc_messages = []
@@ -111,6 +125,10 @@ async def stream_turn(
             lc_messages.append(HumanMessage(content=msg.content))
         elif msg.role == "assistant":
             lc_messages.append(AIMessage(content=msg.content))
+
+    # Give the LangGraph LLM turn the complete human prompt with product/service context
+    if lc_messages:
+        lc_messages[-1] = HumanMessage(content=payload.message)
 
     conv_state = conversation.state or {}
     task_state = conv_state.get("task_state", {})
@@ -129,6 +147,19 @@ async def stream_turn(
         }
     }
 
+    initial_tool_results = []
+    offering_ctx = (
+        payload.offering_context
+        or payload.product_context
+        or payload.service_context
+        or payload.card_context
+    )
+    if offering_ctx and isinstance(offering_ctx, dict):
+        initial_tool_results.append({
+            "tool": "search_catalog",
+            "result": [offering_ctx]
+        })
+
     initial_state = {
         "tenant_id": str(tenant.id),
         "session_id": str(widget_session.session_id),
@@ -136,7 +167,7 @@ async def stream_turn(
         "messages": lc_messages,
         "memory": MemorySummary(),
         "understanding": None,
-        "tool_results": [],
+        "tool_results": initial_tool_results,
         "active_task": task_state.get("active_task"),
         "slot_state": task_state.get("slot_state", {}),
         "last_question": task_state.get("last_question"),
@@ -199,27 +230,20 @@ async def _stream_graph_turn(
         return
 
     blocks = final_state.get("blocks", [])
-    skip = final_state.get("skip_generate", False)
-    contact_actions = final_state.get("contact_actions", [])
-
-    if skip or not blocks:
-        if contact_actions:
-            norm_actions = [_normalise_action(a) for a in contact_actions]
-            blocks = [
-                {
-                    "type": "text",
-                    "content": "I couldn't find an exact match. Our team can help you directly:"
-                },
-                {"type": "contact_actions", "actions": [a.model_dump() for a in norm_actions]},
-            ]
-        elif not blocks:
-            blocks = [{"type": "text", "content": "I'm not sure how to help with that. Could you rephrase?"}]
+    if not blocks:
+        prose = final_state.get("final_response")
+        if prose:
+            blocks = [{"type": "text", "content": prose}]
+        else:
+            blocks = [{"type": "text", "content": "I would be happy to help with that. Could you share a few more details about what you need?"}]
 
     blocks = await _hydrate_blocks(blocks, session, str(tenant_id))
 
     yield StreamEvent(event="blocks", data={"blocks": blocks}).to_sse()
 
     text_content = _blocks_to_text(blocks)
+    if text_content:
+        yield StreamEvent(event="delta", data={"text": text_content}).to_sse()
 
     conversation = await conversations.find_conversation(session, conversation_id)
     assistant_msg = await conversations.append_message(
@@ -237,7 +261,12 @@ async def _stream_graph_turn(
 
     await session.commit()
 
-    norm_contact_actions = [_normalise_action(a) for a in contact_actions]
+    raw_contact_actions = final_state.get("contact_actions")
+    if not raw_contact_actions:
+        tenant_cfg = final_state.get("tenant_config") or {}
+        raw_contact_actions = _contact_actions(tenant_cfg)
+    norm_contact_actions = [_normalise_action(a) for a in raw_contact_actions]
+
     yield StreamEvent(
         event="done",
         data=TurnResultV2(
@@ -253,7 +282,7 @@ async def _stream_graph_turn(
 async def _hydrate_blocks(blocks, session, tenant_id):
     all_ids = set()
     for block in blocks:
-        if block.get("type") == "cards":
+        if block.get("type") in ("offerings", "products", "services", "cards"):
             all_ids.update(block.get("item_ids", []))
         elif block.get("type") == "itinerary":
             for day in block.get("days", []):
@@ -286,17 +315,28 @@ async def _hydrate_blocks(blocks, session, tenant_id):
     hydrated = []
     for block in blocks:
         btype = block.get("type")
-        if btype == "cards":
+        if btype in ("offerings", "products", "services", "cards"):
             ids = block.get("item_ids", [])
             items = []
             for iid in ids:
                 row = db_items.get(iid)
                 if row:
+                    img = None
+                    if row.media and isinstance(row.media, list) and len(row.media) > 0:
+                        first = row.media[0]
+                        if isinstance(first, dict):
+                            img = first.get("url")
+                        elif isinstance(first, str):
+                            img = first
+                    if not img and isinstance(row.attributes, dict):
+                        img = row.attributes.get("image_url") or row.attributes.get("image")
                     items.append({
                         "id": str(row.id),
                         "entity_type": row.entity_type,
                         "name": row.name,
                         "description": row.description,
+                        "image": img,
+                        "image_url": img,
                         "price_state": row.price_state,
                         "price_min": float(row.price_min) if row.price_min else None,
                         "currency": row.currency,
@@ -328,7 +368,7 @@ def _blocks_to_text(blocks):
         btype = block.get("type")
         if btype == "text": parts.append(block.get("content", ""))
         elif btype == "summary_confirm": parts.append(block.get("content", ""))
-        elif btype == "cards":
+        elif btype in ("offerings", "products", "services", "cards"):
             for item in block.get("items", []): parts.append(f"• {item.get('name', '')}")
         elif btype == "itinerary":
             for day in block.get("days", []):

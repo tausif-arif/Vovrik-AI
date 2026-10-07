@@ -165,23 +165,45 @@ async def _hydrate_featured(
 
     stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).scalars().all()
+    existing_items = [it for it in (block.get("items") or []) if isinstance(it, dict)]
 
-    items = [
-        {
+    if not rows and existing_items:
+        return block
+
+    existing_img_map = {
+        str(it.get("name") or "").strip().lower(): (it.get("image_url") or it.get("image"))
+        for it in existing_items
+    }
+
+    items = []
+    for row in rows:
+        img = None
+        if row.media and isinstance(row.media, list) and len(row.media) > 0:
+            first = row.media[0]
+            if isinstance(first, dict):
+                img = first.get("url")
+            elif isinstance(first, str):
+                img = first
+        if not img and isinstance(row.attributes, dict):
+            img = row.attributes.get("image_url") or row.attributes.get("image")
+        if not img:
+            img = existing_img_map.get(str(row.name or "").strip().lower())
+
+        items.append({
             "id": str(row.id),
             "entity_type": row.entity_type,
             "name": row.name,
             "description": (row.description or "")[:200],
+            "image": img,
+            "image_url": img,
             "price_state": row.price_state,
             "price_min": float(row.price_min) if row.price_min else None,
             "currency": row.currency,
             "availability_state": row.availability_state,
             "attributes": row.attributes or {},
-        }
-        for row in rows
-    ]
+        })
 
-    return {**block, "items": items}
+    return {**block, "items": items or existing_items}
 
 
 def _build_contact_actions(

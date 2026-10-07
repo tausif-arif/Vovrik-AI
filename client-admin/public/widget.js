@@ -541,8 +541,9 @@ class SmartAgentWidget extends HTMLElement {
                     line-height: 1.5;
                 }
 
-                /* Featured Cards */
-                .featured-cards {
+                /* Featured Products & Services (Offerings) */
+                .featured-cards,
+                .featured-offerings {
                     display: flex;
                     overflow-x: auto;
                     gap: 12px;
@@ -554,10 +555,12 @@ class SmartAgentWidget extends HTMLElement {
                     scrollbar-width: none;
                     -ms-overflow-style: none;
                 }
-                .featured-cards::-webkit-scrollbar {
+                .featured-cards::-webkit-scrollbar,
+                .featured-offerings::-webkit-scrollbar {
                     display: none;
                 }
-                .featured-card {
+                .featured-card,
+                .featured-offering-card {
                     min-width: 240px;
                     width: 240px;
                     scroll-snap-align: start;
@@ -571,15 +574,32 @@ class SmartAgentWidget extends HTMLElement {
                     flex-direction: column;
                     overflow: hidden;
                 }
-                .featured-card:hover {
+                .featured-card:hover,
+                .featured-offering-card:hover {
                     background: var(--surface-hover);
                     transform: translateY(-2px);
                     box-shadow: none;
                 }
-                .featured-card img { width: 100%; height: 130px; object-fit: cover; }
-                .featured-card-content { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 4px; }
-                .featured-card h5 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-main); }
-                .featured-card p { margin: 0; font-size: 13px; color: var(--text-mute); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+                .featured-card img,
+                .featured-offering-card img { width: 100%; height: 130px; object-fit: cover; }
+                .featured-card-content,
+                .featured-offering-content { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 4px; }
+                .featured-card h5,
+                .featured-offering-card h5 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-main); }
+                .featured-card p,
+                .featured-offering-card p { margin: 0; font-size: 13px; color: var(--text-mute); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+                .offering-badge {
+                    align-self: flex-start;
+                    font-size: 9px;
+                    font-weight: 700;
+                    text-transform: uppercase;
+                    letter-spacing: 0.5px;
+                    background: rgba(79, 126, 255, 0.12);
+                    color: var(--primary);
+                    padding: 2px 6px;
+                    border-radius: 4px;
+                    margin-bottom: 2px;
+                }
 
                 /* Action / Contact Lists */
                 .action-list {
@@ -728,8 +748,90 @@ class SmartAgentWidget extends HTMLElement {
                     border-bottom-left-radius: 4px;
                     box-shadow: none;
                 }
-                
-                /* Rich Response Blocks in Chat */
+
+                .user-offering-preview,
+                .user-product-preview {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 6px;
+                    background: rgba(255, 255, 255, 0.16);
+                    border-radius: var(--radius-md);
+                    overflow: hidden;
+                    margin-bottom: 8px;
+                    border: 1px solid rgba(255, 255, 255, 0.25);
+                    text-align: left;
+                    max-width: 220px;
+                }
+                .user-offering-thumb,
+                .user-product-thumb {
+                    width: 100%;
+                    height: 100px;
+                    object-fit: cover;
+                }
+                .user-offering-info,
+                .user-product-info {
+                    padding: 8px 10px;
+                }
+                .user-offering-badge,
+                .user-product-badge {
+                    display: inline-block;
+                    font-size: 9px;
+                    font-weight: 700;
+                    text-transform: uppercase;
+                    letter-spacing: 0.5px;
+                    background: rgba(255, 255, 255, 0.25);
+                    padding: 2px 6px;
+                    border-radius: 4px;
+                    margin-bottom: 4px;
+                }
+                .user-offering-title,
+                .user-product-title {
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: #ffffff;
+                    line-height: 1.3;
+                }
+                .user-offering-desc,
+                .user-product-desc {
+                    font-size: 11px;
+                    color: rgba(255, 255, 255, 0.9);
+                    line-height: 1.4;
+                    margin-top: 3px;
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                }
+                .contact-chips-row {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 8px;
+                    margin-top: 8px;
+                    margin-left: 40px;
+                }
+                .contact-chip-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    padding: 7px 14px;
+                    background: var(--surface);
+                    border: 1px solid var(--border-light);
+                    border-radius: var(--radius-full, 9999px);
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: var(--text-main);
+                    text-decoration: none;
+                    transition: all 0.15s;
+                    box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+                }
+                .contact-chip-btn:hover {
+                    background: var(--surface-hover);
+                    border-color: var(--primary);
+                    transform: translateY(-1px);
+                }
+
+                /* Rich Response Offerings / Products / Services Blocks in Chat */
+                .rich-offerings,
                 .rich-cards {
                     display: flex;
                     flex-direction: column;
@@ -739,18 +841,43 @@ class SmartAgentWidget extends HTMLElement {
                     max-width: 85%;
                     margin-left: 40px; /* Aligned with message text */
                 }
+                .rich-offering-item,
                 .rich-card {
                     background: var(--surface);
-                    border: none;
+                    border: 1px solid var(--border-light);
                     border-radius: var(--radius-lg);
-                    padding: 16px;
+                    padding: 14px 16px;
                     box-shadow: var(--shadow-sm);
                     overflow: hidden;
+                    cursor: pointer;
+                    transition: all 0.2s;
                 }
+                .rich-offering-item:hover,
+                .rich-card:hover {
+                    background: var(--surface-hover);
+                    border-color: var(--primary);
+                    transform: translateY(-1px);
+                }
+                .rich-offering-item img,
                 .rich-card img { width: 100%; height: 140px; object-fit: cover; border-radius: var(--radius-sm); margin-bottom: 8px; }
+                .offering-type-tag {
+                    display: inline-block;
+                    font-size: 9px;
+                    font-weight: 700;
+                    text-transform: uppercase;
+                    letter-spacing: 0.5px;
+                    background: rgba(79, 126, 255, 0.12);
+                    color: var(--primary);
+                    padding: 2px 6px;
+                    border-radius: 4px;
+                    margin-bottom: 6px;
+                }
+                .rich-offering-item h4,
                 .rich-card h4 { margin: 0 0 4px 0; font-size: 14px; font-weight: 600; color: var(--text-main); }
+                .rich-offering-item p,
                 .rich-card p { margin: 0; font-size: 13px; color: var(--text-mute); }
-                .rich-card-price { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--text-main); }
+                .rich-offering-price,
+                .rich-card-price { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--primary); }
 
                 /* Chat Chips */
                 .chips {
@@ -1168,24 +1295,55 @@ class SmartAgentWidget extends HTMLElement {
                     el.appendChild(grid);
                     break;
                 case 'featured_items':
-                    if (block.title) {
-                        el.innerHTML = `<h4 class="block-title">${block.title}</h4>`;
-                    }
+                    const blockTitle = block.title || 'Featured Products & Services';
+                    el.innerHTML = `<h4 class="block-title">${blockTitle}</h4>`;
                     const scroll = document.createElement('div');
-                    scroll.className = 'featured-cards';
+                    scroll.className = 'featured-offerings';
                     for (const item of (block.items || [])) {
                         const c = document.createElement('div');
-                        c.className = 'featured-card';
-                        const cImgSrc = (item.image || item.image_url) || 'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?auto=format&fit=crop&w=400&q=80';
-                        const cImg = '<img src="' + cImgSrc + '" alt="' + (item.name || '') + '" loading="lazy" />';
+                        c.className = 'featured-offering-card';
+                        const cImgSrc = item.image || item.image_url || '';
+                        const cImg = cImgSrc ? `<img src="${cImgSrc}" alt="${(item.name || '').replace(/"/g, '&quot;')}" loading="lazy" onerror="this.remove()" />` : '';
+                        const category = (item.entity_type || item.type || 'Product');
+                        const priceHtml = item.price_min ? `<div style="margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--primary);">From ${(item.currency || '₹')} ${item.price_min}</div>` : '';
                         c.innerHTML = `
                             ${cImg}
-                            <div class="featured-card-content">
+                            <div class="featured-offering-content">
+                                <span class="offering-badge">${category.toUpperCase()}</span>
                                 <h5>${item.name || ''}</h5>
                                 <p>${item.description || ''}</p>
+                                ${priceHtml}
                             </div>
                         `;
-                        c.addEventListener('click', () => this.openChatWithText(`Tell me more about ${item.name}`));
+                        c.addEventListener('click', async () => {
+                            const q = `Tell me more about ${item.name || 'this ' + category.toLowerCase()}`;
+                            const offeringContext = {
+                                id: item.id || item.name,
+                                name: item.name,
+                                entity_type: category,
+                                description: item.description || '',
+                                image_url: item.image || item.image_url || null,
+                                price_min: item.price_min || null,
+                                currency: item.currency || '₹',
+                                attributes: item.attributes || {}
+                            };
+
+                            const promptWithDetails = `${q}\n\n[Inquired ${category}:\n- Name: ${item.name}\n- Category: ${category}\n- Description: ${item.description || 'N/A'}\n- Pricing: ${item.price_min ? (item.currency || '₹') + ' ' + item.price_min : 'On request'}\n- Specifications: ${JSON.stringify(item.attributes || {})}]`;
+
+                            this.openChatWithText('');
+                            this.chatInput.value = '';
+                            this.addMessage({
+                                role: 'user',
+                                content: q,
+                                offering: offeringContext,
+                                product: offeringContext
+                            });
+                            this.chatInput.disabled = true;
+                            this.sendBtn.disabled = true;
+                            await this.sendMessage(promptWithDetails, offeringContext);
+                            this.chatInput.disabled = false;
+                            this.sendBtn.disabled = false;
+                        });
                         scroll.appendChild(c);
                     }
                     el.appendChild(scroll);
@@ -1344,10 +1502,31 @@ class SmartAgentWidget extends HTMLElement {
             avatarHtml = `<div class="msg-avatar">${this.config?.branding?.avatar_initials || 'AI'}</div>`;
         }
 
+        let offeringHtml = '';
+        const offering = msg.offering || msg.product;
+        if (offering) {
+            const pType = offering.entity_type || 'Product';
+            const pImg = (offering.image_url || offering.image) ? `<img src="${offering.image_url || offering.image}" class="user-offering-thumb" alt="${offering.name}" onerror="this.remove()" />` : '';
+            const pDesc = offering.description ? `<div class="user-offering-desc">${offering.description}</div>` : '';
+            offeringHtml = `
+                <div class="user-offering-preview">
+                    ${pImg}
+                    <div class="user-offering-info">
+                        <span class="user-offering-badge">${pType.toUpperCase()}</span>
+                        <div class="user-offering-title">${offering.name}</div>
+                        ${pDesc}
+                    </div>
+                </div>
+            `;
+        }
+
         wrapper.innerHTML = `
             <div class="message-content">
                 ${avatarHtml}
-                <div class="message ${msg.role}">${msg.content}</div>
+                <div class="message ${msg.role}">
+                    ${offeringHtml}
+                    <div class="message-text">${msg.content}</div>
+                </div>
             </div>
         `;
 
@@ -1362,43 +1541,29 @@ class SmartAgentWidget extends HTMLElement {
                 this.addMessage({ role: 'assistant', content: block.content });
             } else if (block.type === 'chips') {
                 this.addChips(block.options);
-            } else if (block.type === 'cards') {
+            } else if (block.type === 'offerings' || block.type === 'products' || block.type === 'services' || block.type === 'cards') {
                 const container = document.createElement('div');
-                container.className = 'rich-cards';
+                container.className = 'rich-offerings';
                 for (const item of (block.items || [])) {
-                    const card = document.createElement('div');
-                    card.className = 'rich-card';
+                    const itemEl = document.createElement('div');
+                    itemEl.className = 'rich-offering-item';
+                    const category = (item.entity_type || item.type || 'Product');
                     const rImg = (item.image || item.image_url) ? '<img src="' + (item.image || item.image_url) + '" alt="' + (item.name || '') + '" loading="lazy" />' : '';
                     const rDesc = item.description ? '<p>' + item.description + '</p>' : '';
-                    const rPrice = item.price_min ? '<div class="rich-card-price">From ' + (item.currency || '') + ' ' + item.price_min + '</div>' : '';
-                    card.innerHTML = rImg + '<h4>' + (item.name || '') + '</h4>' + rDesc + rPrice;
-                    container.appendChild(card);
+                    const rPrice = item.price_min ? '<div class="rich-offering-price">From ' + (item.currency || '₹') + ' ' + item.price_min + '</div>' : '';
+                    itemEl.innerHTML = rImg + '<span class="offering-type-tag">' + category.toUpperCase() + '</span><h4>' + (item.name || '') + '</h4>' + rDesc + rPrice;
+                    container.appendChild(itemEl);
                 }
                 this.messagesEl.appendChild(container);
             } else if (block.type === 'contact_actions') {
                 const container = document.createElement('div');
-                container.className = 'rich-cards';
-                for (const act of (block.actions || [])) {
+                container.className = 'contact-chips-row';
+                for (const act of (block.actions || []).slice(0, 2)) {
                     const btn = document.createElement('a');
-                    const kind = (act.kind || '').toLowerCase();
-                    let contactClass = 'action-card';
-                    let contactIcon = `<svg class="action-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`;
-
-                    if (kind === 'whatsapp') {
-                        contactClass = 'action-card contact-whatsapp';
-                        contactIcon = `<svg class="action-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413z"/></svg>`;
-                    } else if (kind === 'phone' || kind === 'call') {
-                        contactClass = 'action-card contact-phone';
-                        contactIcon = `<svg class="action-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.61 3.5 2 2 0 0 1 3.59 1h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L7.91 8.6a16 16 0 0 0 6.5 6.5l.96-.96a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`;
-                    }
-
-                    btn.className = contactClass;
+                    btn.className = 'contact-chip-btn';
                     btn.href = act.url || act.value || '#';
                     btn.target = '_blank';
-
-                    const sub = act.subtitle ? `<span class="action-card-subtitle">${act.subtitle}</span>` : '';
-                    btn.innerHTML = '<div class="action-card-content"><span class="action-card-title">' + act.label + '</span>' + sub + '</div>' + contactIcon;
-
+                    btn.innerHTML = `<span class="contact-chip-label">${act.label}</span> ↗`;
                     container.appendChild(btn);
                 }
                 this.messagesEl.appendChild(container);
@@ -1444,9 +1609,14 @@ class SmartAgentWidget extends HTMLElement {
         }
     }
 
-    async sendMessage(text) {
+    async sendMessage(text, offeringContext = null) {
         try {
             this.showTyping();
+            const payload = { message: text };
+            if (offeringContext) {
+                payload.offering_context = offeringContext;
+                payload.product_context = offeringContext;
+            }
             const res = await fetch(`${this.apiBase}/v1/widget/stream`, {
                 method: 'POST',
                 headers: {
@@ -1454,7 +1624,7 @@ class SmartAgentWidget extends HTMLElement {
                     'X-Widget-Public-Key': this.tenantKey,
                     'Authorization': `Bearer ${this.sessionToken}`
                 },
-                body: JSON.stringify({ message: text })
+                body: JSON.stringify(payload)
             });
 
             if (!res.ok) {

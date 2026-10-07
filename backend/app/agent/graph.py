@@ -239,54 +239,34 @@ async def retrieve_node(state: AgentState, config: RunnableConfig) -> dict:
     results = []
     slot_state = state.get("slot_state") or {}
     active_task = state.get("active_task")
+    last_msg = _last_human_text(state)
 
-    if intent == "search_catalog":
-        # Rewrite the semantic query using all available context, not the raw message
-        query_parts: list[str] = []
-        if understanding.soft_preferences:
-            query_parts.extend(understanding.soft_preferences)
-        if understanding.implicit_needs:
-            query_parts.extend(understanding.implicit_needs)
+    # Clean query from conversational fluff
+    clean_query = re.sub(
+        r'^(tell\s+me\s+more\s+about|tell\s+me\s+about|what\s+is|what\s+are|details\s+about|explain|can\s+you\s+tell\s+me\s+about|tell\s+about)\s+',
+        '',
+        last_msg,
+        flags=re.IGNORECASE,
+    ).strip()
+    clean_query = clean_query.split("\n\n[Selected Product Details:")[0].split("\n\n[Context:")[0].strip() or clean_query
 
-        # Pull interests from slot_state for plan_visit task
-        interests = slot_state.get("interests", [])
-        if isinstance(interests, list):
-            query_parts.extend(interests)
-        elif isinstance(interests, str):
-            query_parts.append(interests)
-
-        # Pull any named entity from the original user message (not a pure number)
-        last_msg = _last_human_text(state)
-        # Only add words that are not pure slot answers (avoid "4days" etc.)
-        meaningful = [w for w in last_msg.split() if len(w) > 3 and not re.match(r'^\d', w)]
-        query_parts.extend(meaningful[:3])
-
-        semantic_query = " ".join(dict.fromkeys(query_parts))  # deduplicated
-
-        res = await search_catalog(
+    if intent in ("search_catalog", "ask_knowledge"):
+        # 1. Search Catalog
+        res_cat = await search_catalog(
             entity_type=understanding.intent.entity_type,
             filters=understanding.hard_constraints,
-            semantic_query=semantic_query or last_msg,
+            semantic_query=clean_query or last_msg,
             config=config,
         )
-        results.append({"tool": "search_catalog", "result": res})
+        if res_cat:
+            results.append({"tool": "search_catalog", "result": res_cat})
 
-    elif intent == "ask_knowledge":
-        # Rewrite the query using conversation context, not the raw last message
-        query_parts = []
-        if active_task:
-            query_parts.append(active_task.replace("_", " "))
-        # Use soft preferences and the last message, but strip pure numbers/slot values
-        last_msg = _last_human_text(state)
-        meaningful_words = [
-            w for w in last_msg.split()
-            if len(w) > 2 and not re.match(r'^\d+\s*d(in|ays?)?$', w, re.I)
-        ]
-        query_parts.extend(meaningful_words[:8])
-        query = " ".join(query_parts) or last_msg
-
-        res = await search_knowledge(query, config)
-        results.append({"tool": "search_knowledge", "result": res})
+        # 2. Search Knowledge
+        res_know = await search_knowledge(clean_query or last_msg, config)
+        if res_know and "No relevant knowledge" not in str(res_know):
+            results.append({"tool": "search_knowledge", "result": res_know})
+        elif not res_cat:
+            results.append({"tool": "search_knowledge", "result": res_know or "No relevant knowledge found."})
 
     elif intent == "contact":
         res = await get_contact(None, config)
@@ -303,19 +283,11 @@ async def retrieve_node(state: AgentState, config: RunnableConfig) -> dict:
 # ---------------------------------------------------------------------------
 
 async def evaluate_node(state: AgentState, config: RunnableConfig) -> dict:
-    """Evaluate retrieval quality and decide if we need a fallback.
-
-    CRITICAL: if we set skip_generate=True here, the stream generator MUST NOT
-    call the compose LLM in this turn.  Fallback and generation must never
-    co-exist in one SSE stream.
-    """
+    """Evaluate retrieval quality and decide if contact options are relevant."""
     tool_results = state.get("tool_results", [])
     zero_streak = state.get("zero_results_streak", 0)
     contact_actions = state.get("contact_actions", [])
-    understanding = state.get("understanding")
 
-    # Count zero-result searches (not zero-result slot fills or knowledge lookups
-    # that returned meaningful context)
     for tr in tool_results:
         if tr["tool"] == "search_catalog" and not tr["result"]:
             zero_streak += 1
@@ -333,38 +305,11 @@ async def evaluate_node(state: AgentState, config: RunnableConfig) -> dict:
                 {"id": "call", "kind": "phone", "label": "Call us", "value": "+91-9876543210"},
             ]
 
-    # skip_generate is True ONLY when:
-    #   - We have zero results from a catalog/knowledge search (not a slot fill)
-    #   - AND there is no partial content to fall back on
-    # It is NEVER True for slot_fill, task_trigger, greet, or refine intents.
-    intent = understanding.intent.primary_intent if understanding else None
-    skip = (
-        zero_streak > 0
-        and not tool_results  # no results AT ALL (pure zero)
-        and intent not in ("slot_fill", "task_trigger", "greet", "refine", None)
-    )
-    # More precisely: if we searched and got nothing, that's a fallback.
-    # If we searched and got *something*, compose can work with it.
-    has_catalog_results = any(
-        tr["tool"] == "search_catalog" and tr["result"]
-        for tr in tool_results
-    )
-    has_knowledge_results = any(
-        tr["tool"] == "search_knowledge"
-        and "No relevant knowledge" not in str(tr.get("result", ""))
-        for tr in tool_results
-    )
-    skip = (
-        zero_streak > 0
-        and not has_catalog_results
-        and not has_knowledge_results
-        and intent not in ("slot_fill", "task_trigger", "greet", "refine", None)
-    )
-
+    # Never skip generation: the LLM must ALWAYS compose a helpful, natural response
     return {
         "zero_results_streak": zero_streak,
         "contact_actions": contact_actions,
-        "skip_generate": skip,
+        "skip_generate": False,
         "steps_this_turn": state.get("steps_this_turn", 0) + 1,
     }
 
@@ -570,11 +515,11 @@ suggest contacting us for more options. NEVER invent item names or IDs not in th
         task_instruction = """
 Return your answer as JSON:
 {
-  "prose": "conversational answer (1-3 sentences)",
-  "cards": ["<id1>", "<id2>"],
+  "prose": "conversational answer (1-3 sentences) detailing the product or service features, specifications, and benefits",
+  "offerings": ["<id1>", "<id2>"],
   "chips": ["quick reply 1", "quick reply 2", "quick reply 3"]
 }
-Use only the exact "id" values from CATALOG ITEMS. Do not invent new IDs.
+Use only the exact "id" values from CATALOG ITEMS for "offerings" (products or services). Do not invent new IDs.
 """
     else:
         task_instruction = """
@@ -678,16 +623,17 @@ def _json_to_blocks(
             })
         return blocks
 
-    # Card + prose response
+    # Product / Service offering + prose response
     prose = raw.get("prose", "")
     if prose:
         blocks.append({"type": "text", "content": prose})
 
-    if raw.get("cards"):
+    raw_offerings = raw.get("offerings") or raw.get("products") or raw.get("services") or raw.get("cards") or []
+    if raw_offerings and isinstance(raw_offerings, list):
         item_id_set = {item["id"] for item in catalog_items}
-        valid_ids = [iid for iid in raw["cards"] if iid in item_id_set]
+        valid_ids = [iid for iid in raw_offerings if iid in item_id_set]
         if valid_ids:
-            blocks.append({"type": "cards", "item_ids": valid_ids})
+            blocks.append({"type": "offerings", "item_ids": valid_ids})
 
     chips = raw.get("chips", [])
     if chips:

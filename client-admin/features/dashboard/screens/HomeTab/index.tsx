@@ -6,7 +6,7 @@ export function HomeTab({ dashboard }: { dashboard: any }) {
   if (isSetupIncomplete) {
     return (
       <div className="flex flex-col gap-6 animate-in fade-in">
-        <h1 className="text-2xl font-semibold text-ink">Welcome to Smart Agent</h1>
+        <h1 className="text-2xl font-semibold text-ink">Welcome to Aqvyn</h1>
         <p className="text-body">Complete these steps to get your agent ready.</p>
         <div className="flex flex-col gap-3">
           <Card className="flex items-center justify-between">

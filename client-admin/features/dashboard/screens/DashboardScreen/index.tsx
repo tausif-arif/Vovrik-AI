@@ -75,7 +75,7 @@ export function DashboardScreen() {
           {/* Sidebar */}
           <aside className="w-64 flex-shrink-0 border-r border-hairline bg-canvas flex flex-col h-full overflow-y-auto">
             <div className="flex items-center justify-between p-6">
-              <Eyebrow>Smart Agent</Eyebrow>
+              <Eyebrow>Aqvyn</Eyebrow>
             </div>
 
             <nav className="flex flex-col gap-1 px-3 mt-4">

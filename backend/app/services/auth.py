@@ -152,18 +152,13 @@ async def login(
                 await session.execute(
                     select(Membership)
                     .where(Membership.user_id == user.id)
-                    .order_by(Membership.created_at)
+                    .order_by(Membership.created_at.desc())
                 )
             ).scalars().all()
             if not memberships:
                 raise Unauthorized("this account has no tenant access")
-            if len(memberships) > 1:
-                # A genuinely multi-tenant user must say which one, so the client can
-                # show a picker. Guessing would silently land them in the wrong tenant's
-                # data, which is worse than making them choose.
-                raise TenantSelectionRequired(
-                    [str(m.tenant_id) for m in memberships]
-                )
+            # Default to the most recent workspace so the user is never blocked at login.
+            # Multi-workspace users can switch workspaces at any time from the dashboard navigation switcher.
             membership = memberships[0]
         else:
             membership = (

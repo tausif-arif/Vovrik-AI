@@ -21,9 +21,9 @@ from __future__ import annotations
 import uuid
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, Query, Request, UploadFile, File,Form
+from fastapi import APIRouter, Query, Request, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -757,32 +757,26 @@ class AgentAction(BaseModel):
 
 
 class AgentSettingsRequest(BaseModel):
-    """Everything a client can configure about their agent, in one write.
+    """Everything a client can configure about their agent, in one write."""
 
-    app.md L38 makes tenant config a first-class layer: branding, language, tone,
-    contacts, chips, rules. It lived in `tenant.settings` JSONB with no writer, which
-    meant the only way to change an agent was to edit the database by hand.
-    """
-
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     business_name: str | None = Field(default=None, max_length=120)
     greeting: str | None = Field(default=None, max_length=400)
     tone: str | None = Field(default=None, max_length=400)
     languages: list[str] = Field(default_factory=list, max_length=8)
     placeholder: str | None = Field(default=None, max_length=200)
-    chips: list[str] = Field(default_factory=list, max_length=12)
-    actions: list[AgentAction] = Field(default_factory=list, max_length=6)
-    brand_color: str | None = Field(default=None, max_length=9)
+    chips: list[Any] = Field(default_factory=list)
+    actions: list[AgentAction | dict[str, Any]] = Field(default_factory=list)
+    brand_color: str | None = Field(default=None, max_length=20)
+
+
+AgentSettingsRequest.model_rebuild()
 
 
 @router.get("/agent")
 async def get_agent(session: admin_session, claims: claims_dep) -> dict:
-    """The caller's agent configuration, plus what is still missing.
-
-    `ready` and `missing` are computed here rather than in the browser so the same
-    go-live checklist works for every client and cannot drift from the server's view.
-    """
+    """The caller's agent configuration, plus what is still missing."""
     tenant = await session.get(Tenant, claims.tenant_id)
     settings = dict(tenant.settings or {}) if tenant else {}
     keys = (
@@ -827,20 +821,50 @@ async def update_agent(
     session: admin_session,
     claims: claims_dep,
 ) -> dict:
-    """Create or update the agent configuration.
-
-    Merged rather than replaced so two people editing different parts of the form do
-    not silently wipe each other's work.
-    """
+    """Create or update the agent configuration."""
     tenant = await session.get(Tenant, claims.tenant_id)
     if tenant is None:
         raise NotFound("tenant", str(claims.tenant_id))
 
     previous = dict(tenant.settings or {})
     settings = dict(previous)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    dumped = payload.model_dump(exclude_unset=True)
+    for field, value in dumped.items():
         if value is not None:
             settings[field] = value
+
+    if payload.business_name:
+        tenant.name = payload.business_name
+        settings["business_name"] = payload.business_name
+
+    branding = dict(settings.get("branding") or {})
+    if payload.brand_color:
+        branding["primary_color"] = payload.brand_color
+        settings["brand_color"] = payload.brand_color
+    if payload.business_name:
+        branding["widget_title"] = payload.business_name
+    settings["branding"] = branding
+
+    # Synchronize home_blocks if they exist
+    if "home_blocks" in settings and isinstance(settings["home_blocks"], list):
+        for block in settings["home_blocks"]:
+            if block.get("type") == "hero" and payload.greeting:
+                block["greeting"] = payload.greeting
+            if block.get("type") == "hero" and payload.business_name:
+                block["tagline"] = f"Welcome to {payload.business_name}"
+            if block.get("type") == "ask_anything" and payload.business_name:
+                block["placeholder"] = f"Ask anything about {payload.business_name}..."
+            if block.get("type") == "quick_actions" and payload.chips is not None:
+                new_actions = []
+                for c in payload.chips:
+                    label = c if isinstance(c, str) else c.get("label", str(c))
+                    new_actions.append({
+                        "id": label.lower().replace(" ", "-"),
+                        "label": label,
+                        "kind": "suggestion",
+                        "type": "suggestion"
+                    })
+                block["actions"] = new_actions
 
     tenant.settings = settings
     session.add(
@@ -850,23 +874,24 @@ async def update_agent(
             action="agent.updated",
             target_type="tenant",
             target_id=str(tenant.id),
-            # Copied before the assignment. Reading `tenant.settings` afterwards returns
-            # the new dict, which would log the change as "before == after" and make the
-            # audit trail unable to answer what actually changed.
             before={"settings": previous},
             after={"settings": settings},
         )
     )
     await session.commit()
+    await set_tenant(session, str(claims.tenant_id))
     return {"settings": settings}
 
 
 class PlaygroundRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
-    message: str = Field(min_length=1, max_length=2000)
+    message: str = Field(min_length=1, max_length=4000)
     # Optional: keep testing in the same thread so follow-ups have context.
     conversation_id: str | None = None
+    offering_context: dict[str, Any] | None = None
+    product_context: dict[str, Any] | None = None
+    card_context: dict[str, Any] | None = None
 
 
 @router.post("/playground/stream")
@@ -950,6 +975,14 @@ async def playground_stream(
         }
     }
     
+    initial_tool_results = []
+    offering_ctx = payload.offering_context or payload.product_context or payload.card_context
+    if offering_ctx and isinstance(offering_ctx, dict):
+        initial_tool_results.append({
+            "tool": "search_catalog",
+            "result": [offering_ctx]
+        })
+
     initial_state = {
         "tenant_id": str(tenant.id),
         "session_id": f"playground-{conversation_id}",
@@ -957,7 +990,7 @@ async def playground_stream(
         "messages": lc_messages,
         "memory": MemorySummary(),
         "understanding": None,
-        "tool_results": [],
+        "tool_results": initial_tool_results,
         "active_task": task_state.get("active_task"),
         "slot_state": task_state.get("slot_state", {}),
         "last_question": task_state.get("last_question"),
@@ -1002,42 +1035,87 @@ async def crawl_website(
     import json
     import asyncio
     from urllib.parse import urljoin, urlparse
+    import httpx
+    import re
+    import json
+    import asyncio
+    from urllib.parse import urljoin, urlparse
     from app.llm.base import Message
     
-    async def fetch_and_clean(client: httpx.AsyncClient, url: str) -> str:
+
+
+    async def fetch_and_clean(client: httpx.AsyncClient, url: str) -> tuple[str, list[str]]:
         try:
             resp = await client.get(url, follow_redirects=True)
             resp.raise_for_status()
-            text = re.sub(r'<(script|style).*?>.*?</\1>', ' ', resp.text, flags=re.DOTALL | re.IGNORECASE)
+            html = resp.text
+            
+            # Extract image URLs
+            extracted_imgs = []
+            img_sources = re.findall(r'<img[^>]+(?:src|data-src)=[\'"]([^\'"]+)[\'"]', html, flags=re.IGNORECASE)
+            og_images = re.findall(r'<meta[^>]+property=[\'"]og:image[\'"][^>]+content=[\'"]([^\'"]+)[\'"]', html, flags=re.IGNORECASE)
+            for src in (og_images + img_sources):
+                abs_src = urljoin(url, src)
+                if any(ext in abs_src.lower() for ext in ['.jpg', '.jpeg', '.png', '.webp', '.svg']) and not any(skip in abs_src.lower() for skip in ['logo', 'icon', 'pixel', 'spinner', 'badge', 'tracking']):
+                    if abs_src not in extracted_imgs:
+                        extracted_imgs.append(abs_src)
+
+            text = re.sub(r'<(script|style).*?>.*?</\1>', ' ', html, flags=re.DOTALL | re.IGNORECASE)
             text = re.sub(r'<[^>]+>', ' ', text)
-            return re.sub(r'\s+', ' ', text).strip()
+            clean_text = re.sub(r'\s+', ' ', text).strip()
+            return clean_text, extracted_imgs[:8]
         except Exception:
-            return ""
+            return "", []
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             # 1. Fetch homepage
-            home_text = await fetch_and_clean(client, payload.url)
+            home_text, all_found_images = await fetch_and_clean(client, payload.url)
             all_text = f"HOMEPAGE:\n{home_text}\n\n"
             
-            # 2. Try sitemap
+            # 2. Sitemap XML crawling (tries sitemap.xml, sitemap_index.xml, and sub-sitemaps)
             parsed = urlparse(payload.url)
             base_url = f"{parsed.scheme}://{parsed.netloc}"
-            sitemap_url = urljoin(base_url, "/sitemap.xml")
+            candidate_sitemaps = [
+                urljoin(base_url, "/sitemap.xml"),
+                urljoin(base_url, "/sitemap_index.xml"),
+                urljoin(base_url, "/wp-sitemap.xml"),
+            ]
             
-            try:
-                sitemap_resp = await client.get(sitemap_url)
-                if sitemap_resp.status_code == 200:
-                    urls = re.findall(r'<loc>(.*?)</loc>', sitemap_resp.text)
-                else:
-                    raise Exception("Sitemap not found")
-            except Exception:
+            urls = []
+            for sm_url in candidate_sitemaps:
+                try:
+                    sm_resp = await client.get(sm_url)
+                    if sm_resp.status_code == 200:
+                        # Extract image locs from sitemap
+                        sitemap_imgs = re.findall(r'<image:loc>(.*?)</image:loc>', sm_resp.text, flags=re.IGNORECASE)
+                        for img in sitemap_imgs:
+                            if img not in all_found_images:
+                                all_found_images.append(img)
+
+                        found_locs = re.findall(r'<loc>(.*?)</loc>', sm_resp.text)
+                        # Check if any sub-sitemaps exist (e.g., product-sitemap.xml)
+                        sub_sitemaps = [loc for loc in found_locs if loc.endswith('.xml') and any(k in loc.lower() for k in ['product', 'page', 'post', 'service', 'item'])]
+                        if sub_sitemaps:
+                            try:
+                                sub_resp = await client.get(sub_sitemaps[0])
+                                if sub_resp.status_code == 200:
+                                    sub_locs = re.findall(r'<loc>(.*?)</loc>', sub_resp.text)
+                                    found_locs.extend(sub_locs)
+                            except Exception:
+                                pass
+
+                        urls.extend(found_locs)
+                        if urls:
+                            break
+                except Exception:
+                    continue
+
+            if not urls:
                 # Fallback to extracting hrefs from homepage HTML
                 try:
                     resp = await client.get(payload.url, follow_redirects=True)
-                    # Extract relative or absolute hrefs
                     hrefs = re.findall(r'href=[\'"](.*?)[\'"]', resp.text)
-                    urls = []
                     for h in hrefs:
                         if h.startswith('/'):
                             urls.append(urljoin(base_url, h))
@@ -1047,7 +1125,7 @@ async def crawl_website(
                     urls = []
 
             # Prioritize high value pages
-            priority_keywords = ['about', 'faq', 'service', 'product', 'contact', 'pricing', 'help']
+            priority_keywords = ['product', 'service', 'offering', 'tmt', 'steel', 'about', 'catalog', 'pricing', 'contact', 'spec']
             selected_urls = []
             for u in urls:
                 if u == payload.url or u == base_url or u == base_url + "/": continue
@@ -1055,49 +1133,98 @@ async def crawl_website(
                 if any(k in lower_u for k in priority_keywords):
                     if u not in selected_urls:
                         selected_urls.append(u)
-                if len(selected_urls) >= 4:
+                if len(selected_urls) >= 5:
                     break
             
             if selected_urls:
                 results = await asyncio.gather(*[fetch_and_clean(client, u) for u in selected_urls])
-                for url, text in zip(selected_urls, results):
+                for u, (text, page_imgs) in zip(selected_urls, results):
+                    for img in page_imgs:
+                        if img not in all_found_images:
+                            all_found_images.append(img)
                     if text:
-                        all_text += f"PAGE ({url}):\n{text[:20000]}\n\n"
+                        all_text += f"PAGE ({u}):\n{text[:20000]}\n\n"
 
-            # LLMs have context limits, but strong models can handle massive context.
-            final_text = all_text[:120000]
+            # Pass images info to LLM
+            image_context = ""
+            if all_found_images:
+                image_context = "\nIMAGES FOUND ON WEBSITE (use the most relevant URL for offerings if applicable):\n" + "\n".join(all_found_images[:15])
+
+            final_text = (all_text + image_context)[:120000]
             
+        system_instruction = (
+            "You are an expert AI architect. Extract a dynamic business ontology from the website text. "
+            "Do NOT assume a standard industry schema (like 'tourism' or 'ecommerce'). Discover the actual model from the text.\n"
+            "Extract into a valid JSON object with:\n"
+            "- 'business_name': The official name of the business detected from the text.\n"
+            "- 'business_description': A concise 1-2 sentence description of what the business does and who it serves.\n"
+            "- 'business_type': Generically inferred business domain (e.g. 'Steel & TMT Bar Manufacturing', 'Boutique Hotel & Tours', 'Specialty Medical Clinic').\n"
+            "- 'locations': Array of locations/cities where the business operates.\n"
+            "- 'offerings': Array of objects representing what the business provides. Each object must have 'name', 'type', 'description', 'image_url' (use a real image URL from the website if matched, otherwise null), and 'attributes' (dictionary of dynamic key-value pairs inferred from text, e.g. {'grade': '600 HCR', 'strength': 'High'}).\n"
+            "- 'customer_tasks': Array of objects representing what visitors are likely trying to accomplish, e.g. [{'name': 'Request Quote', 'description': 'Inquire about bulk pricing', 'required_slots': ['product_name', 'quantity']}].\n"
+            "- 'required_information': Dictionary mapping each task name to an array of required fields.\n"
+            "- 'actions': Array of supported actions (e.g. [{'type': 'whatsapp', 'label': 'WhatsApp Sales', 'value': '+1234567890'}, {'type': 'form', 'label': 'Request Quote', 'value': '/quote'}]). Do not invent unsupported actions.\n"
+            "- 'capabilities': Array of 2-4 dynamic capability cards describing what the AI agent can help visitors with.\n"
+            "- 'potential_issues': Array of detected data gaps or warnings (e.g. ['Live pricing not found on website — agent will route requests to WhatsApp']).\n"
+            "- 'knowledge': Detailed factual knowledge extracted from the text that an AI agent can use to answer questions.\n"
+            "- 'greeting': A short, mature, professional human-like greeting for the AI agent (e.g. 'Hello, welcome to [Business Name]. How can I assist you today?'). Keep under 12 words.\n"
+            "- 'chips': Array of 3-5 short phrases for quick action suggestion chips (e.g., ['Request Quote', 'View Products', 'Find Dealer']).\n"
+            "Respond ONLY with a valid JSON object."
+        )
+
         messages = [
-            Message(role="system", content="You are an expert data extractor for an AI agent builder. Given the text extracted from multiple pages of a business website, extract the following into a valid JSON object:\n"
-                                           "- 'summary': A highly detailed, comprehensive summary of the business. You MUST write at least 500 words (4-5 long paragraphs) detailing their mission, target audience, core offerings, unique selling points, and any specific policies or contact details mentioned. Do not be brief, write as much detail as possible to serve as the AI agent's primary knowledge base.\n"
-                                           "- 'services': Array of up to 15 core service names or product categories.\n"
-                                           "- 'faqs': A massive, detailed list of actual frequently asked questions and their answers, extracted directly from the text. Extract as much detail as possible. Format as Q&A pairs in a single descriptive text block.\n"
-                                           "- 'greeting': A short, mature, professional human-like greeting for the AI agent to say (e.g. 'Hi, I'm [Name], how can I help you today?'). Keep it under 10 words. Do not use long robotic sentences.\n"
-                                           "- 'chips': Array of 3-4 short phrases for quick action buttons (e.g., 'Book Appointment', 'Pricing', 'Track Order').\n"
-                                           "- 'contact_message': A pre-filled WhatsApp message template a customer might send to the business (e.g. 'Hi, I would like to order...').\n"
-                                           "Respond ONLY with a valid JSON object."),
+            Message(role="system", content=system_instruction),
             Message(role="user", content=f"Website Text Data:\n{final_text}")
         ]
         
         result = await llm.complete(messages, tier=payload.tier, purpose="general", json_mode=True)
         data = json.loads(result.text)
+
+        raw_offerings = data.get("offerings", [])
+        clean_offerings = []
+        b_type = data.get("business_type", "Business")
+        
+        for i, item in enumerate(raw_offerings):
+            img_url = item.get("image_url")
+            if not (img_url and isinstance(img_url, str) and img_url.startswith("http")):
+                # Check if there is a matching image from the website
+                img_url = all_found_images[i] if i < len(all_found_images) else None
+            
+            clean_offerings.append({
+                "name": item.get("name", f"Offering {i+1}"),
+                "type": item.get("type", "Product"),
+                "description": item.get("description", ""),
+                "image_url": img_url,
+                "attributes": item.get("attributes", {}),
+                "price_state": item.get("price_state", "on_request"),
+            })
+
+        crawled_pages = [{"path": "/", "url": payload.url, "status": "indexed"}]
+        for u in selected_urls:
+            p = urlparse(u).path or "/"
+            crawled_pages.append({"path": p, "url": u, "status": "indexed"})
+
         return {
-            "summary": data.get("summary", "Could not determine business summary."),
-            "services": data.get("services", []),
-            "faqs": data.get("faqs", "No clear FAQs found on the homepage."),
-            "greeting": data.get("greeting", "Hi! How can I help you today?"),
-            "chips": data.get("chips", ["Contact Us"]),
-            "contact_message": data.get("contact_message", "Hi! I saw your website and want to learn more.")
+            "business_name": data.get("business_name", urlparse(payload.url).netloc.split(":")[0]),
+            "business_description": data.get("business_description", "Could not determine business summary."),
+            "business_type": b_type,
+            "locations": data.get("locations", []),
+            "offerings": clean_offerings,
+            "customer_tasks": data.get("customer_tasks", []),
+            "required_information": data.get("required_information", {}),
+            "actions": data.get("actions", []),
+            "capabilities": data.get("capabilities", []),
+            "potential_issues": data.get("potential_issues", []),
+            "crawled_pages": crawled_pages,
+            "knowledge": data.get("knowledge", ""),
+            "greeting": data.get("greeting", "Hello, how can I help you today?"),
+            "chips": data.get("chips", ["Request Quote", "View Products"]),
         }
     except Exception as e:
-        return {
-            "summary": f"Could not crawl website: {str(e)}",
-            "services": [],
-            "faqs": "Manual entry required.",
-            "greeting": "Hi! How can I help you today?",
-            "chips": ["Contact Us"],
-            "contact_message": "Hi! I want to learn more."
-        }
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not crawl or extract data from {payload.url}: {str(e)}",
+        )
 
 
 @router.post("/extract-upload")
@@ -1118,39 +1245,354 @@ async def extract_upload(
         extracted = extract(file.filename or "uploaded_file", content)
         text = extracted.text[:120000]
             
+        system_instruction = (
+            "You are an expert AI architect. Extract a dynamic business ontology from the document text. "
+            "Do NOT assume a standard industry schema (like 'tourism' or 'ecommerce'). Discover the actual model from the text.\n"
+            "Extract into a valid JSON object with:\n"
+            "- 'business_name': The official name of the business detected from the document.\n"
+            "- 'business_description': A concise 1-2 sentence description of what the business does and who it serves.\n"
+            "- 'business_type': Generically inferred business domain (e.g. 'Boutique Hotel & Tours', 'Steel Manufacturing', 'Specialty Medical Clinic').\n"
+            "- 'locations': Array of locations/cities where the business operates.\n"
+            "- 'offerings': Array of objects representing what the business provides. Each object must have 'name', 'type', 'description', and 'attributes' (dictionary of dynamic key-value pairs inferred from text).\n"
+            "- 'customer_tasks': Array of objects representing what visitors are likely trying to accomplish, e.g. [{'name': 'Inquire about pricing', 'description': 'Ask for product pricing', 'required_slots': ['product_name', 'quantity']}].\n"
+            "- 'required_information': Dictionary mapping each task name to an array of required fields.\n"
+            "- 'actions': Array of supported actions (e.g. [{'type': 'whatsapp', 'label': 'WhatsApp Sales', 'value': '+1234567890'}, {'type': 'form', 'label': 'Request Quote', 'value': '/quote'}]).\n"
+            "- 'capabilities': Array of 2-4 dynamic capability cards describing what the AI agent can help visitors with, e.g. [{'title': 'Product Catalog Search', 'description': 'Searches and filters product specifications', 'data_source': 'Document', 'action': 'Inquiry'}].\n"
+            "- 'potential_issues': Array of detected data gaps or warnings.\n"
+            "- 'knowledge': Detailed factual knowledge extracted from the text that an AI agent can use to answer questions.\n"
+            "- 'greeting': A short, mature, professional human-like greeting for the AI agent. Keep under 12 words.\n"
+            "- 'chips': Array of 3-4 short phrases for quick action suggestion chips.\n"
+            "Respond ONLY with a valid JSON object."
+        )
+
         messages = [
-            Message(role="system", content="You are an expert data extractor for an AI agent builder. Given the text from a business document, extract the following into a valid JSON object:\n"
-                                           "- 'summary': A highly detailed, comprehensive summary of the business. You MUST write at least 500 words (4-5 long paragraphs) detailing their mission, target audience, core offerings, unique selling points, and any specific policies or contact details mentioned. Do not be brief, write as much detail as possible to serve as the AI agent's primary knowledge base.\n"
-                                           "- 'services': Array of up to 15 core service names or product categories.\n"
-                                           "- 'faqs': A massive, detailed list of actual frequently asked questions and their answers, extracted directly from the text. Extract as much detail as possible. Format as Q&A pairs in a single descriptive text block.\n"
-                                           "- 'greeting': A short, mature, professional human-like greeting for the AI agent to say (e.g. 'Hi, I'm [Name], how can I help you today?'). Keep it under 10 words. Do not use long robotic sentences.\n"
-                                           "- 'chips': Array of 3-4 short phrases for quick action buttons (e.g., 'Book Appointment', 'Pricing', 'Track Order').\n"
-                                           "- 'contact_message': A pre-filled WhatsApp message template a customer might send to the business (e.g. 'Hi, I would like to order...').\n"
-                                           "Respond ONLY with a valid JSON object."),
+            Message(role="system", content=system_instruction),
             Message(role="user", content=f"Text: {text}")
         ]
         
         result = await llm.complete(messages, tier=tier, purpose="general", json_mode=True)
         data = json.loads(result.text)
         return {
-            "summary": data.get("summary", "Could not determine business summary."),
-            "services": data.get("services", []),
-            "faqs": data.get("faqs", "No clear FAQs found on the document."),
-            "greeting": data.get("greeting", "Hi! How can I help you today?"),
-            "chips": data.get("chips", ["Contact Us"]),
-            "contact_message": data.get("contact_message", "Hi! I want to learn more."),
-            "extracted_text": text  # return extracted text so frontend can save it as knowledge
+            "business_name": data.get("business_name", file.filename or "Uploaded Business"),
+            "business_description": data.get("business_description", "Could not determine business summary."),
+            "business_type": data.get("business_type", "General Business"),
+            "locations": data.get("locations", []),
+            "offerings": data.get("offerings", []),
+            "customer_tasks": data.get("customer_tasks", []),
+            "required_information": data.get("required_information", {}),
+            "actions": data.get("actions", []),
+            "capabilities": data.get("capabilities", []),
+            "potential_issues": data.get("potential_issues", []),
+            "crawled_pages": [{"path": file.filename or "uploaded_doc", "url": file.filename or "doc", "status": "indexed"}],
+            "knowledge": data.get("knowledge", ""),
+            "greeting": data.get("greeting", "Hello, how can I help you today?"),
+            "chips": data.get("chips", ["Ask a Question"]),
+            "extracted_text": text
         }
     except Exception as e:
-        return {
-            "summary": f"Could not process document: {str(e)}",
-            "services": [],
-            "faqs": "Manual entry required.",
-            "greeting": "Hi! How can I help you today?",
-            "chips": ["Contact Us"],
-            "contact_message": "Hi! I want to learn more.",
-            "extracted_text": ""
-        }
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not process document: {str(e)}",
+        )
+
+
+class OnboardingActivateRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    business_name: str | None = None
+    business_description: str | None = None
+    business_type: str | None = None
+    greeting: str | None = None
+    brand_color: str | None = None
+    chips: list[Any] = []
+    offerings: list[Any] = []
+    customer_tasks: list[Any] = []
+    actions: list[Any] = []
+    knowledge_text: Any = ""
+    source_url: str | None = None
+
+
+OnboardingActivateRequest.model_rebuild()
+
+
+@router.post("/onboarding/activate")
+async def activate_onboarding(
+    payload: OnboardingActivateRequest,
+    request: Request,
+    session: admin_session,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> dict:
+    """Commit the discovered ontology to the database and activate the tenant's agent."""
+    import re
+    import json
+    from app.models.catalog import CatalogItem
+    from app.models.config_tables import DomainProfile
+    from app.services import ingest as ingest_service
+    from app.services import api_keys as api_keys_service
+
+    tenant = await session.get(Tenant, claims.tenant_id)
+    if not tenant:
+        raise NotFound("tenant", str(claims.tenant_id))
+
+    # Normalize incoming fields safely
+    business_name = (payload.business_name or "").strip() or tenant.name
+    greeting = (payload.greeting or "").strip() or f"Hello! How can I help you today?"
+    brand_color = (payload.brand_color or "").strip() or "#171717"
+    business_description = payload.business_description or ""
+    business_type = payload.business_type or "general"
+
+    # 1. Update Tenant profile and settings
+    tenant.name = business_name
+    tenant.status = "active"
+
+    existing_settings = dict(tenant.settings or {})
+
+    # Build widget quick_action chips
+    quick_action_items = []
+    for chip in (payload.chips or []):
+        label = chip if isinstance(chip, str) else (chip.get("label") if isinstance(chip, dict) else str(chip))
+        label = str(label).strip()
+        if not label:
+            continue
+        quick_action_items.append({
+            "id": re.sub(r'[^a-z0-9]+', '-', label.lower()).strip('-') or "chip",
+            "label": label,
+            "kind": "suggestion",
+            "type": "suggestion",
+        })
+
+    # Build featured products & services (offerings) for widget home tab
+    featured_block_items = []
+    raw_offerings = [o for o in (payload.offerings or []) if isinstance(o, dict)]
+    for item in raw_offerings[:6]:
+        item_name = str(item.get("name") or "Offering").strip()
+        item_type = str(item.get("entity_type") or item.get("type") or "Product")
+        featured_block_items.append({
+            "id": item_name,
+            "name": item_name,
+            "entity_type": item_type,
+            "description": str(item.get("description") or "")[:200],
+            "image_url": item.get("image_url") if isinstance(item.get("image_url"), str) else None,
+            "price_min": item.get("price_min") or (item.get("attributes", {}).get("price") if isinstance(item.get("attributes"), dict) and isinstance(item.get("attributes", {}).get("price"), (int, float)) else None),
+            "currency": str(item.get("currency") or "₹"),
+        })
+
+    # Assemble home_blocks so the widget Home tab renders greeting, chips, and products/services!
+    home_blocks = [
+        {
+            "type": "hero",
+            "id": "hero_main",
+            "order": 0,
+            "greeting": greeting,
+            "tagline": business_description or f"Welcome to {business_name}",
+        },
+        {
+            "type": "ask_anything",
+            "id": "ask_main",
+            "order": 1,
+            "placeholder": f"Ask anything about {business_name}...",
+        },
+        {
+            "type": "quick_actions",
+            "id": "quick_actions_main",
+            "order": 2,
+            "actions": quick_action_items,
+        },
+    ]
+
+    if featured_block_items:
+        home_blocks.append({
+            "type": "featured_items",
+            "id": "featured_offerings",
+            "title": "Featured Products & Services",
+            "order": 3,
+            "items": featured_block_items,
+        })
+
+    valid_actions = [a for a in (payload.actions or []) if isinstance(a, dict)]
+    if valid_actions:
+        home_blocks.append({
+            "type": "contact_actions",
+            "id": "contact_actions_main",
+            "order": 4,
+            "actions": valid_actions,
+        })
+
+    name_words = business_name.split()
+    avatar_initials = "".join([w[0] for w in name_words[:2]]).upper() if name_words else "AI"
+
+    merged_settings = {
+        **existing_settings,
+        "business_name": business_name,
+        "persona_name": f"{business_name} Assistant",
+        "business_description": business_description,
+        "business_type": business_type,
+        "greeting": greeting,
+        "branding": {
+            "primary_color": brand_color,
+            "widget_title": business_name,
+            "avatar_initials": avatar_initials,
+        },
+        "chips": quick_action_items,
+        "customer_tasks": payload.customer_tasks or [],
+        "actions": valid_actions,
+        "contact_actions": valid_actions,
+        "home_blocks": home_blocks,
+        "source_url": payload.source_url,
+    }
+    tenant.settings = merged_settings
+
+    # 2. Insert discovered offerings into CatalogItem
+    for i, item in enumerate(raw_offerings):
+        name = str(item.get("name") or f"Offering {i+1}").strip()
+        raw_slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')[:50]
+        slug = f"{raw_slug or 'item'}-{uuid.uuid4().hex[:6]}"
+        entity_type = str(item.get("type") or "offering").strip()
+        desc = str(item.get("description") or "").strip()
+        attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+        price_state = item.get("price_state")
+        if price_state not in ("live", "on_request", "unknown", "stale"):
+            price_state = "on_request"
+
+        media = []
+        if item.get("image_url") and isinstance(item.get("image_url"), str):
+            media = [{"url": item["image_url"], "type": "image"}]
+
+        search_text = f"{name} {desc} {json.dumps(attrs)}"
+        
+        catalog_item = CatalogItem(
+            tenant_id=claims.tenant_id,
+            name=name,
+            slug=slug,
+            entity_type=entity_type,
+            description=desc,
+            attributes=attrs,
+            price_state=price_state,
+            availability_state="available",
+            media=media,
+            source={"source_url": payload.source_url or "onboarding"},
+            status="active",
+            is_published=True,
+            search_text=search_text,
+        )
+        session.add(catalog_item)
+
+    # 3. Create or update active DomainProfile
+    raw_tasks = payload.customer_tasks if isinstance(payload.customer_tasks, list) else []
+    domain_summary = {
+        "business_type": business_type,
+        "offerings_count": len(raw_offerings),
+        "tasks": raw_tasks,
+    }
+    domain_content = (
+        f"Business Name: {business_name}\n"
+        f"Description: {business_description or 'N/A'}\n"
+        f"Type: {business_type or 'General'}\n"
+    )
+    # 3. Create or update active DomainProfile
+    existing_profile = (
+        await session.execute(
+            select(DomainProfile).where(
+                DomainProfile.tenant_id == claims.tenant_id,
+                DomainProfile.is_active.is_(True),
+            )
+        )
+    ).scalars().first()
+
+    if existing_profile:
+        existing_profile.content = domain_content
+        existing_profile.summary = domain_summary
+    else:
+        max_ver = (
+            await session.execute(
+                select(func.coalesce(func.max(DomainProfile.version), 0)).where(
+                    DomainProfile.tenant_id == claims.tenant_id
+                )
+            )
+        ).scalar_one()
+        profile = DomainProfile(
+            tenant_id=claims.tenant_id,
+            version=int(max_ver) + 1,
+            content=domain_content,
+            summary=domain_summary,
+            is_active=True,
+        )
+        session.add(profile)
+
+    # 4. Ingest knowledge if provided
+    knowledge_str = ""
+    if isinstance(payload.knowledge_text, str):
+        knowledge_str = payload.knowledge_text.strip()
+    elif isinstance(payload.knowledge_text, list):
+        knowledge_str = "\n".join(
+            str(x) if isinstance(x, str) else json.dumps(x)
+            for x in payload.knowledge_text
+            if x
+        ).strip()
+    elif isinstance(payload.knowledge_text, dict):
+        knowledge_str = json.dumps(payload.knowledge_text, indent=2).strip()
+    elif payload.knowledge_text is not None:
+        knowledge_str = str(payload.knowledge_text).strip()
+
+    if knowledge_str and len(knowledge_str) >= 20:
+        doc, created = await ingest_service.ingest_document(
+            session,
+            claims.tenant_id,
+            title=f"Website Knowledge ({business_name})",
+            text=knowledge_str,
+            source_type="url" if payload.source_url else "manual",
+            source_ref=str(payload.source_url) if payload.source_url else None,
+        )
+        if created:
+            try:
+                await ingest_service.index_chunks(
+                    session,
+                    claims.tenant_id,
+                    doc,
+                    getattr(request.app.state, "embeddings", None),
+                    getattr(request.app.state, "vectors", None),
+                )
+            except Exception:
+                pass
+
+    # 5. Ensure an active widget_public API Key exists
+    existing_key = (
+        await session.execute(
+            select(ApiKey).where(
+                ApiKey.tenant_id == claims.tenant_id,
+                ApiKey.key_type == "widget_public",
+                ApiKey.revoked_at.is_(None),
+            )
+        )
+    ).scalars().first()
+
+    raw_api_key = None
+    if existing_key:
+        api_key_str = f"{existing_key.key_prefix}..."
+    else:
+        new_key, issued_raw = api_keys_service.build_api_key(
+            tenant_id=claims.tenant_id,
+            key_type="widget_public",
+            scopes=["widget"],
+            label="Website Widget",
+            pepper=settings.api_key_hash_pepper,
+            is_production=settings.is_production,
+        )
+        session.add(new_key)
+        raw_api_key = issued_raw
+        api_key_str = issued_raw
+
+    await session.commit()
+    await set_tenant(session, str(claims.tenant_id))
+
+    return {
+        "status": "active",
+        "api_key": raw_api_key or api_key_str,
+        "tenant_id": str(claims.tenant_id),
+        "business_name": business_name,
+        "offerings_count": len(raw_offerings),
+    }
 
 
 

@@ -74,11 +74,11 @@ export const signup = (input: SignupInput) =>
     },
   });
 
-export const login = (email: string, password: string) =>
+export const login = (email: string, password: string, tenantId?: string) =>
   apiFetch<SessionResponse>("/v1/auth/login", {
     method: "POST",
     anonymous: true,
-    body: { email, password },
+    body: { email, password, ...(tenantId ? { tenant_id: tenantId } : {}) },
   });
 
 /**

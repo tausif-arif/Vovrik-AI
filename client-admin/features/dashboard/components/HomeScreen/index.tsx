@@ -80,7 +80,7 @@ export default function HomeScreen() {
       {/* Header */}
       <div className="border-b border-hairline bg-canvas p-lg">
         <h1 className="text-display-md text-ink">Home</h1>
-        <p className="mt-xs text-sm text-body">Welcome to your Smart Agent dashboard</p>
+        <p className="mt-xs text-sm text-body">Welcome to your Aqvyn dashboard</p>
       </div>
 
       {/* Content - scrollable */}

@@ -1314,24 +1314,56 @@ class SmartAgentWidget extends HTMLElement {
 
     renderFeaturedItemsBlock(block) {
         const wrapper = document.createElement('div');
-        wrapper.innerHTML = '<h4 style="margin: 0 0 8px 0;">Featured</h4>';
+        const titleText = block.title || 'Featured Products & Services';
+        wrapper.innerHTML = `<h4 style="margin: 0 0 8px 0;">${this.escapeHtml(titleText)}</h4>`;
 
         const scroll = document.createElement('div');
-        scroll.className = 'featured-cards';
+        scroll.className = 'featured-offerings featured-cards';
 
         for (const item of (block.items || [])) {
             const card = document.createElement('div');
-            card.className = 'featured-card';
+            card.className = 'featured-offering-card featured-card';
+            const cImgSrc = item.image || item.image_url || '';
+            const cImg = cImgSrc ? `<img src="${this.escapeHtml(cImgSrc)}" alt="${this.escapeHtml(item.name || '')}" loading="lazy" onerror="this.remove()" />` : '';
+            const category = item.entity_type || item.type || 'Product';
             card.innerHTML = `
+                ${cImg}
                 <div class="featured-card-content">
+                    <span class="offering-badge" style="display:inline-block; font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; background:rgba(79, 126, 255, 0.12); color:var(--primary); padding:2px 6px; border-radius:4px; margin-bottom:4px;">${this.escapeHtml(category.toUpperCase())}</span>
                     <h5>${this.escapeHtml(item.name)}</h5>
                     <p>${this.escapeHtml(item.description || '')}</p>
-                    ${item.price_min ? `<div style="margin-top: 6px; font-size: 12px; font-weight: 500; color: var(--primary);">From ${this.escapeHtml(item.currency || '$')} ${this.escapeHtml(item.price_min.toString())}</div>` : ''}
+                    ${item.price_min ? `<div style="margin-top: 6px; font-size: 12px; font-weight: 500; color: var(--primary);">From ${this.escapeHtml(item.currency || '₹')} ${this.escapeHtml(item.price_min.toString())}</div>` : ''}
                 </div>
             `;
 
-            card.addEventListener('click', () => {
-                this.openChatWithText(`Tell me more about ${item.name}`);
+            card.addEventListener('click', async () => {
+                const q = `Tell me more about ${item.name || 'this ' + category.toLowerCase()}`;
+                const offeringContext = {
+                    id: item.id || item.name,
+                    name: item.name,
+                    entity_type: category,
+                    description: item.description || '',
+                    image_url: item.image || item.image_url || null,
+                    price_min: item.price_min || null,
+                    currency: item.currency || '₹',
+                    attributes: item.attributes || {}
+                };
+
+                const promptWithDetails = `${q}\n\n[Inquired ${category}:\n- Name: ${item.name}\n- Category: ${category}\n- Description: ${item.description || 'N/A'}\n- Pricing: ${item.price_min ? (item.currency || '₹') + ' ' + item.price_min : 'On request'}\n- Specifications: ${JSON.stringify(item.attributes || {})}]`;
+
+                this.openChatWithText('');
+                this.chatInput.value = '';
+                this.addMessage({
+                    role: 'user',
+                    content: q,
+                    offering: offeringContext,
+                    product: offeringContext
+                });
+                this.chatInput.disabled = true;
+                this.sendBtn.disabled = true;
+                await this.sendMessage(promptWithDetails, offeringContext);
+                this.chatInput.disabled = false;
+                this.sendBtn.disabled = false;
                 this.trackBlockInteraction(block, 'click', item);
             });
 
@@ -1491,7 +1523,24 @@ class SmartAgentWidget extends HTMLElement {
         this.messages.push(msg);
         const div = document.createElement('div');
         div.className = `message ${msg.role}`;
-        div.textContent = msg.content;
+
+        let offeringHtml = '';
+        const offering = msg.offering || msg.product;
+        if (offering) {
+            const pType = offering.entity_type || 'Product';
+            const pImg = (offering.image_url || offering.image) ? `<img src="${this.escapeHtml(offering.image_url || offering.image)}" style="width:100%; height:100px; object-fit:cover; border-radius:6px; margin-bottom:6px;" alt="${this.escapeHtml(offering.name)}" onerror="this.remove()" />` : '';
+            const pDesc = offering.description ? `<div style="font-size:11px; opacity:0.9; margin-top:3px;">${this.escapeHtml(offering.description)}</div>` : '';
+            offeringHtml = `
+                <div style="background:rgba(255,255,255,0.18); border-radius:8px; padding:8px 10px; margin-bottom:8px; border:1px solid rgba(255,255,255,0.25); text-align:left;">
+                    ${pImg}
+                    <span style="display:inline-block; font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; background:rgba(255,255,255,0.25); padding:2px 6px; border-radius:4px; margin-bottom:4px;">${this.escapeHtml(pType.toUpperCase())}</span>
+                    <div style="font-size:13px; font-weight:600; color:#fff;">${this.escapeHtml(offering.name)}</div>
+                    ${pDesc}
+                </div>
+            `;
+        }
+
+        div.innerHTML = `${offeringHtml}<div>${this.escapeHtml(msg.content)}</div>`;
         this.messagesEl.appendChild(div);
         this.scrollToBottom();
         return div;
@@ -1503,19 +1552,23 @@ class SmartAgentWidget extends HTMLElement {
                 this.addMessage({ role: 'assistant', content: block.content });
             } else if (block.type === 'chips') {
                 this.addChips(block.options);
-            } else if (block.type === 'cards') {
+            } else if (block.type === 'offerings' || block.type === 'products' || block.type === 'services' || block.type === 'cards') {
                 const container = document.createElement('div');
-                container.className = 'rich-cards';
+                container.className = 'rich-offerings rich-cards';
                 for (const item of (block.items || [])) {
                     const card = document.createElement('div');
-                    card.className = 'rich-card';
+                    card.className = 'rich-offering-item rich-card';
+                    const category = item.entity_type || item.type || 'Product';
+                    const rImg = (item.image || item.image_url) ? `<img src="${this.escapeHtml(item.image || item.image_url)}" style="width:100%; height:120px; object-fit:cover; border-radius:6px; margin-bottom:8px;" alt="${this.escapeHtml(item.name || '')}" loading="lazy" />` : '';
                     card.innerHTML = `
+                        ${rImg}
                         <div class="rich-card-header">
+                            <span style="display:inline-block; font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; background:rgba(79, 126, 255, 0.12); color:var(--primary); padding:2px 6px; border-radius:4px; margin-bottom:4px;">${this.escapeHtml(category.toUpperCase())}</span>
                             <h4>${this.escapeHtml(item.name)}</h4>
                         </div>
                         <div class="rich-card-content">
                             <p>${this.escapeHtml(item.description || '')}</p>
-                            ${item.price_min ? `<div style="margin-top: 6px; font-size: 12px; font-weight: 500; color: var(--primary);">From ${this.escapeHtml(item.currency || '$')} ${this.escapeHtml(item.price_min.toString())}</div>` : ''}
+                            ${item.price_min ? `<div style="margin-top: 6px; font-size: 12px; font-weight: 500; color: var(--primary);">From ${this.escapeHtml(item.currency || '₹')} ${this.escapeHtml(item.price_min.toString())}</div>` : ''}
                         </div>
                     `;
                     container.appendChild(card);
@@ -1523,11 +1576,14 @@ class SmartAgentWidget extends HTMLElement {
                 this.messagesEl.appendChild(container);
             } else if (block.type === 'contact_actions') {
                 const container = document.createElement('div');
-                container.className = 'rich-cards';
-                for (const act of (block.actions || [])) {
+                container.className = 'contact-chips-row';
+                container.style.display = 'flex';
+                container.style.gap = '8px';
+                container.style.marginTop = '8px';
+                for (const act of (block.actions || []).slice(0, 2)) {
                     const btn = document.createElement('a');
                     btn.className = 'chip';
-                    btn.href = act.value || '#';
+                    btn.href = act.url || act.value || '#';
                     btn.target = '_blank';
                     btn.textContent = act.label;
                     btn.style.display = 'inline-block';
@@ -1566,16 +1622,21 @@ class SmartAgentWidget extends HTMLElement {
         this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
     }
 
-    async sendMessage(text) {
+    async sendMessage(text, offeringContext = null) {
         try {
-            const res = await fetch(`${this.apiBase}/v1/chat`, {
+            const payload = { message: text };
+            if (offeringContext) {
+                payload.offering_context = offeringContext;
+                payload.product_context = offeringContext;
+            }
+            const res = await fetch(`${this.apiBase}/v1/widget/stream`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-Widget-Public-Key': this.tenantKey,
                     'Authorization': `Bearer ${this.sessionToken}`
                 },
-                body: JSON.stringify({ message: text })
+                body: JSON.stringify(payload)
             });
 
             if (!res.ok) {

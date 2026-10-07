@@ -176,8 +176,40 @@ export function HostedChat({
             continue;
           }
 
-          if (event === "done" && typeof payload.conversation_id === "string") {
-            nextConversationId = payload.conversation_id;
+          if (event === "done") {
+            if (typeof payload.conversation_id === "string") {
+              nextConversationId = payload.conversation_id;
+            }
+            if (typeof payload.text_content === "string" && payload.text_content) {
+              setTurns((prev) => {
+                const next = [...prev];
+                const last = next[next.length - 1];
+                if (!last.text) {
+                  next[next.length - 1] = { ...last, text: payload.text_content as string };
+                }
+                return next;
+              });
+            }
+          }
+
+          if (event === "blocks" && Array.isArray(payload.blocks)) {
+            const textBlock = (payload.blocks as any[]).find((b: any) => b.type === "text");
+            const offeringsBlock = (payload.blocks as any[]).find((b: any) => ["offerings", "products", "services", "cards"].includes(b.type));
+            let blockText = textBlock?.content || "";
+            if (offeringsBlock?.items && Array.isArray(offeringsBlock.items)) {
+              const itemNames = offeringsBlock.items.map((it: any) => `• ${it.name}${it.price_min ? ` (${it.currency || '₹'} ${it.price_min})` : ''}`).join('\n');
+              if (itemNames) {
+                blockText = blockText ? `${blockText}\n\n${itemNames}` : itemNames;
+              }
+            }
+            if (blockText) {
+              setTurns((prev) => {
+                const next = [...prev];
+                const last = next[next.length - 1];
+                next[next.length - 1] = { ...last, text: blockText };
+                return next;
+              });
+            }
           }
 
           if (event === "delta" && typeof payload.text === "string") {
@@ -185,7 +217,11 @@ export function HostedChat({
             setTurns((prev) => {
               const next = [...prev];
               const last = next[next.length - 1];
-              next[next.length - 1] = { ...last, text: last.text + chunk };
+              if (!last.text) {
+                next[next.length - 1] = { ...last, text: chunk };
+              } else if (!last.text.includes(chunk)) {
+                next[next.length - 1] = { ...last, text: last.text + chunk };
+              }
               return next;
             });
           }

@@ -38,6 +38,27 @@ export default function PreviewPage() {
               useSession.setState({ user: parsed.state.user, token: currentToken });
             }
           }
+          if (!currentToken) {
+            currentToken = localStorage.getItem("sa_access_token");
+            if (currentToken) {
+              useSession.setState({ token: currentToken });
+            }
+          }
+        } catch (e) { }
+      }
+
+      if (!currentToken && typeof window !== "undefined") {
+        try {
+          const refreshRes = await fetch("/v1/auth/refresh", { method: "POST" });
+          if (refreshRes.ok) {
+            const data = await refreshRes.json();
+            if (typeof data?.access_token === "string" && data.access_token) {
+              const freshToken: string = data.access_token;
+              currentToken = freshToken;
+              localStorage.setItem("sa_access_token", freshToken);
+              useSession.setState({ token: freshToken });
+            }
+          }
         } catch (e) { }
       }
 
@@ -179,7 +200,7 @@ export default function PreviewPage() {
         {/* Footer */}
         <footer className="bg-white border-t border-gray-200 py-12 px-8 text-center text-gray-500">
           <p>© 2026 Smart UI Inc. All rights reserved.</p>
-          <p className="mt-2 text-sm">Scroll around to see how the Smart Agent widget behaves over real content.</p>
+          <p className="mt-2 text-sm">Scroll around to see how the Aqvyn widget behaves over real content.</p>
         </footer>
       </main>
 

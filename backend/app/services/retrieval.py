@@ -39,7 +39,7 @@ TOP_K = 6
 # Cosine similarity below this is treated as "nothing relevant". A neighbour at 0.2
 # shares vocabulary with the question without sharing its answer, and passing it to a
 # model invites a confident reply built from unrelated text.
-MIN_VECTOR_SCORE = 0.45
+MIN_VECTOR_SCORE = 0.25
 # Below this `ts_rank_cd` nothing is returned, for the same reason.
 # Deliberately low. `ts_rank_cd` is not normalised across corpora: a phrase that is the
 # only match in a small knowledge base scores around 0.03, so a "sensible looking"
@@ -185,19 +185,32 @@ async def search(
     index-friendly and means the row-level policy is not the only thing standing
     between two tenants; RLS stays as the backstop.
     """
+    vector_passages: list[Passage] = []
     if embeddings is not None and vectors is not None:
         try:
-            passages = await _vector_search(
+            vector_passages = await _vector_search(
                 session, query, tenant_id=tenant_id,
                 embeddings=embeddings, vectors=vectors, limit=limit,
             )
-            if passages:
-                return passages
-        except LLMUnavailable as exc:
-            # Logged and fallen through. A retrieval failure must not become a turn
-            # failure; the lexical path below usually answers the same question.
+        except Exception as exc:
+            # Logged and fallen through. A vector failure must not break the turn.
             logger.warning("vector_search_unavailable", detail=str(exc))
-    return await _lexical_search(session, query, tenant_id=tenant_id, limit=limit)
+
+    lexical_passages = await _lexical_search(session, query, tenant_id=tenant_id, limit=limit)
+
+    # Hybrid merge: prioritize vector passages, merge with lexical, deduplicate by chunk_id
+    seen_chunks: set[str] = set()
+    combined: list[Passage] = []
+    for p in vector_passages:
+        if p.chunk_id not in seen_chunks:
+            seen_chunks.add(p.chunk_id)
+            combined.append(p)
+    for p in lexical_passages:
+        if p.chunk_id not in seen_chunks:
+            seen_chunks.add(p.chunk_id)
+            combined.append(p)
+
+    return combined[:limit]
 
 
 async def _vector_search(

@@ -151,6 +151,10 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     message: str = Field(min_length=1, max_length=4000)
+    offering_context: dict[str, Any] | None = Field(default=None, description="Context of the business offering (product/service) inquired by user")
+    product_context: dict[str, Any] | None = Field(default=None, description="Context of the product inquired by user")
+    service_context: dict[str, Any] | None = Field(default=None, description="Context of the service inquired by user")
+    card_context: dict[str, Any] | None = Field(default=None, description="Deprecated alias for offering_context")
 
 
 class TurnContactAction(BaseModel):
@@ -246,12 +250,13 @@ class DateRangeBlock(BaseModel):
     slot: str = Field(max_length=64)
 
 
-class CardItem(BaseModel):
-    """One hydrated catalog item for a card."""
+class OfferingItem(BaseModel):
+    """One hydrated catalog item representing a business product or service."""
     id: str
-    entity_type: str
+    entity_type: str = "product"
     name: str
     description: str | None = None
+    image_url: str | None = None
     price_state: str = "unknown"
     price_min: float | None = None
     currency: str | None = None
@@ -259,12 +264,20 @@ class CardItem(BaseModel):
     attributes: dict[str, Any] = Field(default_factory=dict)
 
 
-class CardsBlock(BaseModel):
-    """Up to 3 hydrated catalog items."""
-    type: Literal["cards"] = "cards"
+# Backward-compatible alias
+CardItem = OfferingItem
+
+
+class OfferingsBlock(BaseModel):
+    """Up to 3 hydrated catalog products or services."""
+    type: Literal["offerings", "products", "services", "cards"] = "offerings"
     # item_ids come from the LLM; hydrated items come from the DB
     item_ids: list[str] = Field(default_factory=list, max_length=3)
-    items: list[CardItem] = Field(default_factory=list)
+    items: list[OfferingItem] = Field(default_factory=list)
+
+
+# Backward-compatible alias
+CardsBlock = OfferingsBlock
 
 
 class ItinerarySlot(BaseModel):
@@ -305,6 +318,7 @@ RichBlock = (
     | ChipsBlock
     | StepperBlock
     | DateRangeBlock
+    | OfferingsBlock
     | CardsBlock
     | ItineraryBlock
     | SummaryConfirmBlock

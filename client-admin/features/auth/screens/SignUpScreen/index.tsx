@@ -34,7 +34,7 @@ export function SignUpScreen() {
     <main className="flex flex-1 flex-col items-center justify-center px-4 py-16">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
-          <Eyebrow>Smart Agent</Eyebrow>
+          <Eyebrow>Aqvyn</Eyebrow>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">
             Create your account.
           </h1>

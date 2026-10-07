@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { Eye, Save, Loader2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchApi } from "../../../../lib/api";
+import { toast } from "../../../../shared/components/Toast";
 
 
 
@@ -71,7 +72,10 @@ export default function BrandingEditor() {
         businessName: agentData.settings?.business_name || agentData.tenant_name || "",
         greeting: agentData.settings?.greeting || "Hi! How can I help you today?",
         brandColor: agentData.settings?.brand_color || "#0070f3",
-        chips: (agentData.settings?.chips || []).map((c: any) => c.label).join(", ")
+        chips: (agentData.settings?.chips || [])
+          .map((c: any) => (typeof c === "string" ? c : c?.label || ""))
+          .filter(Boolean)
+          .join(", ")
       });
     }
   }, [agentData]);
@@ -83,12 +87,15 @@ export default function BrandingEditor() {
         business_name: config.businessName,
         greeting: config.greeting,
         brand_color: config.brandColor,
-        chips: config.chips.split(',').map(s => ({ kind: "link", label: s.trim() })).filter(c => c.label),
+        chips: config.chips.split(',').map(s => s.trim()).filter(Boolean),
       })
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["agent"] });
-      alert("Settings saved successfully!");
+      toast.success("Settings saved successfully!");
+    },
+    onError: (err: any) => {
+      toast.error("Failed to save settings", err.message);
     }
   });
 

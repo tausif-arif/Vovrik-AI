@@ -29,65 +29,77 @@ async def search_catalog(
     embeddings = config["configurable"]["embeddings"]
     vectors = config["configurable"]["vectors"]
 
-    # In a full implementation, we'd do a hybrid search across Pinecone and Postgres.
-    # For Slice 1, let's do a Postgres query using the filters, and basic ILIKE for semantic query.
-    stmt = select(CatalogItem).where(
-        CatalogItem.tenant_id == tenant_id,
-        CatalogItem.status == "active",
-        CatalogItem.is_published.is_(True)
-    )
-    
-    if entity_type:
-        stmt = stmt.where(CatalogItem.entity_type == entity_type)
-        
-    for k, v in filters.items():
-        if k == "tags" and isinstance(v, list):
-            # Since tags are no longer an array on CatalogItem directly (in the new schema),
-            # wait, we put them in attributes['tags'] as a fallback in seed_namsai? No we didn't.
-            # We didn't seed tags in the DB properly! But we can search attributes if we put them there, 
-            # or just rely on search_text.
-            pass
-            
-    # Semantic query: OR-join all meaningful words (len > 2, not pure digits).
-    # This mirrors the lexical retrieval strategy in services/retrieval.py so a
-    # query like "nature culture adventure" matches items for any of those interests,
-    # not just the longest word.
-    if semantic_query:
-        from sqlalchemy import or_
-        words = [
-            w for w in semantic_query.lower().split()
-            if len(w) > 2 and not w.isdigit()
-        ]
-        # Deduplicate while preserving order
-        seen: set[str] = set()
-        unique_words: list[str] = []
-        for w in words:
-            if w not in seen:
-                seen.add(w)
-                unique_words.append(w)
-        if unique_words:
+    from sqlalchemy import or_
+    import re
+
+    clean_q = (semantic_query or "").strip()
+    clean_q = re.sub(
+        r'^(tell\s+me\s+more\s+about|tell\s+me\s+about|what\s+is|what\s+are|details\s+about|explain|tell\s+about)\s+',
+        '',
+        clean_q,
+        flags=re.IGNORECASE,
+    ).strip() or clean_q
+
+    async def _run_query(filter_type: bool):
+        stmt = select(CatalogItem).where(
+            CatalogItem.tenant_id == tenant_id,
+            CatalogItem.status == "active",
+            CatalogItem.is_published.is_(True)
+        )
+        if filter_type and entity_type:
+            stmt = stmt.where(CatalogItem.entity_type.ilike(f"%{entity_type}%"))
+
+        if clean_q:
+            tokens = [
+                tok.strip(".,;:?!'\"()[]{}")
+                for tok in clean_q.lower().split()
+                if len(tok.strip(".,;:?!'\"()[]{}")) >= 2
+            ]
+            seen: set[str] = set()
+            meaningful_tokens: list[str] = []
+            for tok in tokens:
+                if tok not in seen and tok not in ("about", "more", "tell", "this", "that", "with", "from", "for"):
+                    seen.add(tok)
+                    meaningful_tokens.append(tok)
+
             conditions = []
-            for word in unique_words[:8]:  # cap to avoid runaway OR chains
-                conditions.append(CatalogItem.name.ilike(f"%{word}%"))
-                conditions.append(CatalogItem.description.ilike(f"%{word}%"))
-            stmt = stmt.where(or_(*conditions))
+            if len(clean_q) >= 3:
+                conditions.append(CatalogItem.name.ilike(f"%{clean_q}%"))
+                conditions.append(CatalogItem.search_text.ilike(f"%{clean_q}%"))
+            for tok in meaningful_tokens[:8]:
+                conditions.append(CatalogItem.name.ilike(f"%{tok}%"))
+                conditions.append(CatalogItem.description.ilike(f"%{tok}%"))
+                conditions.append(CatalogItem.search_text.ilike(f"%{tok}%"))
 
-    stmt = stmt.limit(5)
-    
-    results = (await session.execute(stmt)).scalars().all()
-    
+            if conditions:
+                stmt = stmt.where(or_(*conditions))
 
-    
+        stmt = stmt.limit(5)
+        return (await session.execute(stmt)).scalars().all()
+
+    results = await _run_query(filter_type=True)
+    if not results and entity_type:
+        results = await _run_query(filter_type=False)
+
     items = []
     for row in results:
+        img = None
+        if row.media and isinstance(row.media, list) and len(row.media) > 0 and isinstance(row.media[0], dict):
+            img = row.media[0].get("url")
+        elif isinstance(row.attributes, dict):
+            img = row.attributes.get("image_url") or row.attributes.get("image")
+
         items.append({
             "id": str(row.id),
             "entity_type": row.entity_type,
             "name": row.name,
             "description": row.description,
+            "image_url": img,
             "price_state": row.price_state,
+            "price_min": float(row.price_min) if row.price_min else None,
+            "currency": row.currency,
             "availability_state": row.availability_state,
-            "attributes": row.attributes,
+            "attributes": row.attributes or {},
         })
     return items
 

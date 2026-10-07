@@ -1,4 +1,5 @@
 @import "tailwindcss";
+
 /*
   Design tokens.
   Source of truth: DESIGN.md. Tailwind v4 reads `@theme` and generates utilities from
@@ -9,9 +10,9 @@
   --canvas: #ffffff;
   --canvas-soft: #fafafa;
   --canvas-soft-2: #f5f5f5;
-  --ink: #171717;
+  --ink: #107afb;
   --body: #4d4d4d;
-  --mute: #888888;
+  --mute: #18120c;
   --hairline: #ebebeb;
   --hairline-strong: #a1a1a1;
 
@@ -141,36 +142,24 @@ body {
 */
 .mesh-gradient {
   background:
-    radial-gradient(
-      60% 60% at 15% 20%,
+    radial-gradient(60% 60% at 15% 20%,
       var(--gradient-develop-start) 0%,
-      transparent 60%
-    ),
-    radial-gradient(
-      55% 55% at 80% 15%,
+      transparent 60%),
+    radial-gradient(55% 55% at 80% 15%,
       var(--gradient-preview-start) 0%,
-      transparent 55%
-    ),
-    radial-gradient(
-      50% 50% at 70% 75%,
+      transparent 55%),
+    radial-gradient(50% 50% at 70% 75%,
       var(--gradient-preview-end) 0%,
-      transparent 55%
-    ),
-    radial-gradient(
-      55% 55% at 25% 85%,
+      transparent 55%),
+    radial-gradient(55% 55% at 25% 85%,
       var(--gradient-develop-end) 0%,
-      transparent 55%
-    ),
-    radial-gradient(
-      45% 45% at 50% 50%,
+      transparent 55%),
+    radial-gradient(45% 45% at 50% 50%,
       var(--gradient-ship-start) 0%,
-      transparent 50%
-    ),
-    radial-gradient(
-      40% 40% at 90% 60%,
+      transparent 50%),
+    radial-gradient(40% 40% at 90% 60%,
       var(--gradient-ship-end) 0%,
-      transparent 50%
-    );
+      transparent 50%);
   filter: blur(60px);
 }
 
@@ -182,13 +171,39 @@ body {
 }
 
 @layer utilities {
-  .max-w-xs { max-width: 20rem !important; }
-  .max-w-sm { max-width: 24rem !important; }
-  .max-w-md { max-width: 28rem !important; }
-  .max-w-lg { max-width: 32rem !important; }
-  .max-w-xl { max-width: 36rem !important; }
-  .max-w-2xl { max-width: 42rem !important; }
-  .max-w-3xl { max-width: 48rem !important; }
-  .max-w-4xl { max-width: 56rem !important; }
-  .max-w-5xl { max-width: 64rem !important; }
+  .max-w-xs {
+    max-width: 20rem !important;
+  }
+
+  .max-w-sm {
+    max-width: 24rem !important;
+  }
+
+  .max-w-md {
+    max-width: 28rem !important;
+  }
+
+  .max-w-lg {
+    max-width: 32rem !important;
+  }
+
+  .max-w-xl {
+    max-width: 36rem !important;
+  }
+
+  .max-w-2xl {
+    max-width: 42rem !important;
+  }
+
+  .max-w-3xl {
+    max-width: 48rem !important;
+  }
+
+  .max-w-4xl {
+    max-width: 56rem !important;
+  }
+
+  .max-w-5xl {
+    max-width: 64rem !important;
+  }
 }

@@ -83,7 +83,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     }
   };
 
-  const currentTenant = tenants.find(t => t.id === user?.tenant_id) || { name: "Smart Agent", slug: "" };
+  const currentTenant = tenants.find(t => t.id === user?.tenant_id) || { name: "Aqvyn", slug: "" };
 
   return (
     <>
