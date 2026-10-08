@@ -14,37 +14,7 @@ export type SessionResponse = {
   user: SessionUser;
 };
 
-/**
- * Industries a client can pick at signup.
- *
- * Mirrors `SIGNUP_VERTICAL_PACKS` on the server, which is the set that actually has a
- * prompt layer loaded. A slug outside this list is refused, so offering anything here
- * that is not in it would produce a signup that fails on submit.
- */
-export const INDUSTRIES = [
-  {
-    slug: "tourism",
-    name: "Tourism & Travel",
-    blurb: "Tours, hotels, transfers and availability.",
-  },
-  {
-    slug: "steel",
-    name: "Steel Trader",
-    blurb: "Grades, standards, quantities and quotations.",
-  },
-  {
-    slug: "medical",
-    name: "Medical & Dental",
-    blurb: "Treatments, practitioners and appointments.",
-  },
-  {
-    slug: "sales",
-    name: "General Sales",
-    blurb: "Products, services and general enquiries.",
-  },
-] as const;
 
-export type Industry = (typeof INDUSTRIES)[number]["slug"];
 
 export type SignupInput = {
   email: string;
