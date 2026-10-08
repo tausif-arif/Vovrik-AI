@@ -92,11 +92,11 @@ export function useLoginForm() {
   const [error, setError] = useState<string | null>(null);
 
   /** Resolves true only when the credentials were accepted. */
-  async function submit(email: string, password: string, tenantId?: string): Promise<boolean> {
+  async function submit(email: string, password: string): Promise<boolean> {
     setError(null);
     setSubmitting(true);
     try {
-      const session = await login(email, password, tenantId);
+      const session = await login(email, password);
       setSession(session.user as any, session.access_token);
       return true;
     } catch (caught) {

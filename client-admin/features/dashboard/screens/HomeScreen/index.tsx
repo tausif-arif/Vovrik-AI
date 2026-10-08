@@ -9,6 +9,7 @@ import { KnowledgeGapAlert } from "./components/KnowledgeGapAlert";
 export function HomeScreen() {
   const {
     stats,
+    conversations,
     gaps,
     navigateTo,
   } = useHomeScreen();
@@ -27,6 +28,7 @@ export function HomeScreen() {
         />
 
         <RecentInquiries
+          conversations={conversations}
           onViewAll={() => navigateTo("/dashboard/conversations")}
           onSelectConversation={() => navigateTo("/dashboard/conversations")}
         />

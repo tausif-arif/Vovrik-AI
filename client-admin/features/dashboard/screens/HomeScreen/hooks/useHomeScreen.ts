@@ -6,6 +6,7 @@ import {
   useContentGapsQuery, 
   useCatalogOfferingsQuery 
 } from "../../../query/queries";
+import { useConversationsQuery } from "../../../../conversations/query/queries";
 
 export function useHomeScreen() {
   const router = useRouter();
@@ -13,12 +14,13 @@ export function useHomeScreen() {
   const { data: statsData, isLoading: isStatsLoading } = useOverviewQuery();
   const { data: gapsData = [] } = useContentGapsQuery();
   const { data: offeringsData = [] } = useCatalogOfferingsQuery();
+  const { data: conversationsData = [], isLoading: isConversationsLoading } = useConversationsQuery();
 
-  const totalConversations = statsData?.conversations || 142;
-  const totalDocs = statsData?.documents || 8;
-  const totalOfferings = offeringsData?.length || 12;
-  const resolutionRate = "93.8%";
-  const leadsCaptured = Math.max(18, Math.round(totalConversations * 0.15));
+  const totalConversations = statsData?.conversations ?? 0;
+  const totalDocs = statsData?.documents ?? 0;
+  const totalOfferings = statsData?.offerings ?? offeringsData?.length ?? 0;
+  const resolutionRate = statsData?.resolution_rate ?? "0%";
+  const leadsCaptured = statsData?.leads ?? 0;
 
   const navigateTo = (path: string) => {
     router.push(path);
@@ -32,8 +34,9 @@ export function useHomeScreen() {
       resolutionRate,
       leadsCaptured,
     },
+    conversations: conversationsData,
     gaps: gapsData,
     navigateTo,
-    isLoading: isStatsLoading,
+    isLoading: isStatsLoading || isConversationsLoading,
   };
 }

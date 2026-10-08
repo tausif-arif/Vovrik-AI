@@ -78,10 +78,17 @@ async def overview(session: admin_session) -> dict[str, object]:
 
     # Playground turns are excluded here for the same reason they are excluded from the
     # conversations list: these tiles report visitor demand, so a client's own testing
-    # must not inflate them into a healthy-looking number. Tokens and cost stay
-    # unfiltered because operator turns are real spend the client should see.
+    from app.models.catalog import CatalogItem
+    from app.models.outcomes import Lead
+
+    total_convs = await count(Conversation, Conversation.channel != "internal")
+    closed_convs = await count(Conversation, Conversation.channel != "internal", Conversation.closed_at.is_not(None))
+    resolution_rate = f"{round((closed_convs / total_convs * 100), 1)}%" if total_convs > 0 else "0%"
+
     return {
-        "conversations": await count(Conversation, Conversation.channel != "internal"),
+        "conversations": total_convs,
+        "closed_conversations": closed_convs,
+        "resolution_rate": resolution_rate,
         "messages": await count(Message),
         "documents": await count(KnowledgeDocument),
         "chunks": await count(KnowledgeChunk),
@@ -91,6 +98,8 @@ async def overview(session: admin_session) -> dict[str, object]:
         "domains": await count(TenantDomain),
         "tokens": await tokens(),
         "cost_usd": await spend(),
+        "leads": await count(Lead),
+        "offerings": await count(CatalogItem),
     }
 
 

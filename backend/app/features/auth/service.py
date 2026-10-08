@@ -1,4 +1,21 @@
-"""Authentication business logic and session orchestration."""
+"""Authentication Business Logic & Session Orchestration.
+
+Architectural Standards & Security Rules:
+------------------------------------------
+1. Pure Business Logic:
+   - This service orchestrates authentication, password checks, token rotation, and signups.
+   - All database statements are delegated to `AuthRepository`. Zero raw SQL or ORM expressions here.
+2. Security Defenses:
+   - Timing Attack Defense: Uses `DUMMY_HASH` to burn constant Argon2id verification time
+     even when an email does not exist, defeating account enumeration attacks.
+   - Brute-Force Defense: Enforces rate-limiting via KV store and locks accounts after
+     5 failed attempts for 15 minutes.
+   - Token Replay Protection: Employs refresh token family tracking. If an already-revoked
+     token is used, the entire token family is immediately revoked.
+   - Password Storage: Uses Argon2id memory-hard hashes.
+3. Universal Tenant Support:
+   - Allows ANY business type to sign up. No hardcoded or restrictive vertical locks.
+"""
 
 from __future__ import annotations
 
@@ -10,12 +27,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.db.rls import BYPASS_SETTING, clear_bypass_rls, set_bypass_rls
 from app.errors import (
     AccountLocked,
     BadCredentials,
@@ -28,7 +42,6 @@ from app.features.auth.models import Membership, User
 from app.features.auth.repository import AuthRepository
 from app.integrations.kv import KvStore
 from app.integrations.passwords import hash_password, needs_rehash, verify_password
-from app.models.config_tables import VerticalPack
 from app.models.tenant import RefreshToken, Tenant
 from app.services.tokens import (
     AccessClaims,
@@ -36,11 +49,14 @@ from app.services.tokens import (
     decode_token,
 )
 
+# Authentication policy constants
 MAX_FAILED_LOGINS = 5
 LOCKOUT_MINUTES = 15
 LOGIN_WINDOW_SECONDS = 900
 
-# A real Argon2id hash of a value nobody knows, used to prevent user enumeration timing attacks.
+# Constant Argon2id hash used to prevent timing-based user enumeration.
+# When a non-existent email is queried, we still run verify_password against this dummy hash
+# so the response time is indistinguishable from a valid email with a wrong password.
 DUMMY_HASH = hash_password(secrets.token_urlsafe(24))
 
 DEFAULT_VERTICAL_PACK = "sales"
@@ -51,6 +67,7 @@ _RESERVED_SLUGS = {"admin", "api", "v1", "health", "auth", "public", "system", "
 
 @dataclass(frozen=True)
 class AuthResult:
+    """Successful authentication payload containing access/refresh tokens and claims."""
     access_token: str
     access_expires_at: datetime
     refresh_token: str
@@ -59,18 +76,22 @@ class AuthResult:
 
 
 def hash_refresh_token(token: str) -> str:
-    """SHA-256 for fast server-generated token hashing."""
+    """Generate SHA-256 digest of a refresh token for safe database persistence."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 def new_refresh_token() -> tuple[str, str, uuid.UUID]:
-    """Return (plaintext, sha256 hash, family_id)."""
+    """Generate a new cryptographic random refresh token.
+    
+    Returns:
+        tuple[str, str, uuid.UUID]: (plaintext_token, sha256_hash, family_id)
+    """
     token = secrets.token_urlsafe(32)
     return token, hash_refresh_token(token), uuid.uuid4()
 
 
 def slugify_tenant_name(name: str) -> str:
-    """Turn a company name into a URL-safe slug."""
+    """Convert an arbitrary company name into a URL-safe lowercase slug."""
     lowered = name.lower().strip()
     slug = "".join(char if char.isalnum() else "-" for char in lowered)
     slug = "-".join(part for part in slug.split("-") if part)
@@ -83,7 +104,7 @@ def slugify_tenant_name(name: str) -> str:
 
 
 def _brand_colour(value: str | None) -> str:
-    """Validate hex colour format or fallback to default."""
+    """Validate hex colour format or fallback to default primary brand color."""
     if value is None:
         return DEFAULT_BRAND_COLOR
     candidate = value.strip()
@@ -93,11 +114,15 @@ def _brand_colour(value: str | None) -> str:
 
 
 class AuthService:
-    """Coordinates authentication, user sessions, and credentials."""
+    """Coordinates authentication, user sessions, credentials, and tenant onboarding."""
 
     def __init__(self, session: AsyncSession, repo: AuthRepository | None = None) -> None:
         self.session = session
         self.repo = repo or AuthRepository(session)
+
+    # -------------------------------------------------------------------------
+    # Rate Limiting & Failure Tracking (KV Cache)
+    # -------------------------------------------------------------------------
 
     async def _recent_failure_count(self, kv: KvStore, email: str) -> int:
         value = await kv.get(f"login:fail:{email.lower()}")
@@ -110,6 +135,10 @@ class AuthService:
     async def _clear_failures(self, kv: KvStore, email: str) -> None:
         await kv.delete(f"login:fail:{email.lower()}")
 
+    # -------------------------------------------------------------------------
+    # Session Issuance
+    # -------------------------------------------------------------------------
+
     async def _issue_session(
         self,
         settings: Settings,
@@ -121,6 +150,7 @@ class AuthService:
         family_id: uuid.UUID | None,
         reuse_record: RefreshToken | None = None,
     ) -> AuthResult:
+        """Issue access + refresh token pair and persist the refresh token row."""
         now = datetime.now(UTC)
         expires_at = now + timedelta(days=settings.refresh_token_ttl_days)
 
@@ -137,7 +167,7 @@ class AuthService:
         family = family_id or new_family
 
         if reuse_record is not None:
-            reuse_record.revoked_at = now
+            await self.repo.revoke_token(reuse_record)
 
         await self.repo.create_refresh_token(
             user_id=user.id,
@@ -163,6 +193,10 @@ class AuthService:
             ),
         )
 
+    # -------------------------------------------------------------------------
+    # Core Authentication Operations
+    # -------------------------------------------------------------------------
+
     async def login(
         self,
         settings: Settings,
@@ -172,9 +206,21 @@ class AuthService:
         user_agent: str | None = None,
         ip_hash: str | None = None,
     ) -> AuthResult:
+        """Authenticate a user using email and password.
+        
+        Security Flow:
+            1. Normalize email and query user via repository.
+            2. If user does not exist: execute `verify_password(password, DUMMY_HASH)`
+               to consume constant time and defeat timing-based user enumeration.
+            3. Check account lockout (`locked_until`).
+            4. Verify password with Argon2id.
+            5. Rehash password if cost parameters have increased.
+            6. Look up active tenant membership and issue token pair.
+        """
         email = email.strip().lower()
         user = await self.repo.get_user_by_email(email)
 
+        # Defense against user enumeration: constant time consumption
         if user is None:
             verify_password(password, DUMMY_HASH)
             raise BadCredentials("email or password is incorrect")
@@ -195,25 +241,20 @@ class AuthService:
                 await self.session.flush()
             raise BadCredentials("email or password is incorrect")
 
+        # Login succeeded: clear failures and record timestamp
         await self._clear_failures(kv, email)
         await self.repo.record_login_success(user)
 
+        # Upgrade hash if Argon2id parameters were tuned
         if needs_rehash(user.password_hash):
             user.password_hash = hash_password(password)
 
         role: str | None = None
         tenant_id: uuid.UUID | None = None
         if not user.is_internal_admin:
-            memberships = (
-                await self.session.execute(
-                    select(Membership)
-                    .where(Membership.user_id == user.id)
-                    .order_by(Membership.created_at.desc())
-                )
-            ).scalars().all()
-            if not memberships:
+            membership = await self.repo.get_primary_membership(user.id)
+            if not membership:
                 raise Unauthorized("this account has no tenant access")
-            membership = memberships[0]
             tenant_id = membership.tenant_id
             role = membership.role
 
@@ -229,13 +270,22 @@ class AuthService:
         user_agent: str | None = None,
         ip_hash: str | None = None,
     ) -> AuthResult:
+        """Rotate a refresh token and issue a fresh access token.
+        
+        Security Flow:
+            1. Query refresh token record by SHA-256 hash.
+            2. If already revoked -> TOKEN REUSE DETECTED! Immediately revoke the
+               entire token family to shut down any compromised session chain.
+            3. Verify expiration and user active state.
+            4. Revoke old token and issue new token in the same family.
+        """
         token_hash = hash_refresh_token(presented_token)
         stored = await self.repo.get_refresh_token(token_hash)
         if stored is None:
             raise Unauthorized("refresh token is not recognised")
 
         if stored.revoked_at is not None:
-            # Token replay detected: revoke the entire family immediately!
+            # Replay attack detection: revoke entire family
             await self.repo.revoke_family(stored.family_id)
             raise Unauthorized("refresh token has already been used")
 
@@ -273,6 +323,10 @@ class AuthService:
         user_agent: str | None = None,
         ip_hash: str | None = None,
     ) -> AuthResult:
+        """Switch active tenant context within an existing valid session.
+        
+        Ensures the user holds a valid membership in `new_tenant_id` before issuing a new token.
+        """
         token_hash = hash_refresh_token(presented_token)
         stored = await self.repo.get_refresh_token(token_hash)
         if stored is None or stored.revoked_at is not None or stored.expires_at <= datetime.now(UTC):
@@ -287,7 +341,7 @@ class AuthService:
             raise Unauthorized("membership no longer exists or access denied")
 
         role = membership.role if membership else None
-        stored.revoked_at = datetime.now(UTC)
+        await self.repo.revoke_token(stored)
 
         return await self._issue_session(
             settings,
@@ -299,46 +353,26 @@ class AuthService:
             family_id=stored.family_id,
         )
 
-    async def logout(self, presented_token: str) -> None:
-        token_hash = hash_refresh_token(presented_token)
-        stored = await self.repo.get_refresh_token(token_hash)
-        if stored is not None:
-            await self.repo.revoke_token(stored)
-            await self.session.flush()
-
-    async def change_password(
-        self, user: User, current_password: str, new_password: str
-    ) -> None:
-        if not verify_password(current_password, user.password_hash):
-            raise BadCredentials("current password is incorrect")
-        if len(new_password) < 12:
-            raise BadCredentials("new password must be at least 12 characters")
-
-        await self.repo.update_password(user.id, hash_password(new_password))
-        await self.repo.revoke_all_user_tokens(user.id)
-
-    async def get_user(self, user_id: uuid.UUID) -> User:
-        user = await self.repo.get_user_by_id(user_id)
-        if user is None:
-            raise NotFound("user not found")
-        return user
-
     async def signup(
         self,
-        kv: KvStore,
         settings: Settings,
-        *,
+        kv: KvStore,
         email: str,
         password: str,
         tenant_name: str,
+        vertical_pack_slug: str | None = None,
         tenant_slug: str | None = None,
+        brand_color: str | None = None,
         display_name: str | None = None,
         accepted_terms: bool = False,
-        vertical_pack_slug: str | None = None,
-        brand_color: str | None = None,
         user_agent: str | None = None,
         ip_hash: str | None = None,
     ) -> AuthResult:
+        """Onboard a new business tenant and create its primary owner user.
+        
+        Universal Business Support:
+            Accepts any business type without artificial industry restrictions.
+        """
         if not settings.signup_enabled:
             raise NotFound("signup is not available")
         if not accepted_terms:
@@ -356,17 +390,18 @@ class AuthService:
         slug = (tenant_slug or slugify_tenant_name(tenant_name)).strip().lower()
         if slug in _RESERVED_SLUGS:
             raise ValidationFailed(f"'{slug}' is a reserved name, please pick another")
-        taken = await self.session.execute(select(Tenant).where(Tenant.slug == slug))
-        if taken.scalar_one_or_none() is not None:
+            
+        taken = await self.repo.get_tenant_by_slug(slug)
+        if taken is not None:
             raise Conflict(f"the workspace name '{slug}' is already taken")
 
         # Any business can sign up. If they specify a custom business type, store it.
         # Fall back gracefully to the default pack for the database schema constraint.
         pack = (vertical_pack_slug or DEFAULT_VERTICAL_PACK).strip().lower()
-        pack_def = await self._pack_definition(pack)
+        pack_def = await self.repo.get_vertical_pack_definition(pack)
         if not pack_def:
             pack = DEFAULT_VERTICAL_PACK
-            pack_def = await self._pack_definition(pack)
+            pack_def = await self.repo.get_vertical_pack_definition(pack)
 
         starter_actions = pack_def.get("starter_actions") or [
             {"id": "call_us", "label": "Call us", "kind": "phone", "value": ""}
@@ -383,52 +418,32 @@ class AuthService:
             "brand_color": _brand_colour(brand_color),
         }
 
-        tenant = Tenant(
-            id=uuid.uuid4(),
+        # 1. Create the tenant workspace
+        tenant = await self.repo.create_tenant(
             slug=slug,
             name=name,
             vertical_pack_slug=pack,
-            status="active",
             settings=tenant_settings,
         )
-        self.session.add(tenant)
-        await self.session.flush()
 
+        # 2. Create the user
         user = await self.repo.create_user(
             email=email,
             password_hash=hash_password(password),
             display_name=(display_name or tenant_name.strip())[:255],
         )
 
+        # 3. Create the owner membership
         await self.repo.create_membership(user.id, tenant.id, role="owner")
         await self.session.flush()
 
+        # 4. Issue authenticated session
         return await self._issue_session(
             settings, user, tenant.id, "owner", user_agent, ip_hash, family_id=None
         )
 
-    async def _pack_definition(self, slug: str) -> dict[str, Any]:
-        previous = str(
-            await self.session.scalar(select(func.current_setting(BYPASS_SETTING, True)))
-        )
-        if previous != "on":
-            await set_bypass_rls(self.session)
-        try:
-            row = (
-                await self.session.execute(
-                    select(VerticalPack.definition).where(VerticalPack.slug == slug)
-                )
-            ).scalar_one_or_none()
-            return row or {}
-        except SQLAlchemyError:
-            await self.session.rollback()
-            return {}
-        finally:
-            if previous != "on":
-                await clear_bypass_rls(self.session)
 
-
-# Standalone function aliases to preserve drop-in compatibility
+# Standalone function aliases to preserve drop-in compatibility across legacy call sites
 async def login(
     settings: Settings,
     session: AsyncSession,
@@ -454,75 +469,55 @@ async def refresh(
     return await service.refresh(settings, kv, presented_token, user_agent, ip_hash)
 
 
-async def logout(session: AsyncSession, presented_token: str) -> None:
+async def switch_tenant(
+    settings: Settings,
+    session: AsyncSession,
+    presented_token: str,
+    new_tenant_id: uuid.UUID,
+    user_agent: str | None = None,
+    ip_hash: str | None = None,
+) -> AuthResult:
     service = AuthService(session)
-    await service.logout(presented_token)
-
-
-async def change_password(
-    session: AsyncSession, user: User, current_password: str, new_password: str
-) -> None:
-    service = AuthService(session)
-    await service.change_password(user, current_password, new_password)
-
-
-async def get_user(session: AsyncSession, user_id: uuid.UUID) -> User:
-    service = AuthService(session)
-    return await service.get_user(user_id)
+    return await service.switch_tenant(settings, presented_token, new_tenant_id, user_agent, ip_hash)
 
 
 async def signup(
+    settings: Settings,
     session: AsyncSession,
     kv: KvStore,
-    settings: Settings,
-    *,
     email: str,
     password: str,
     tenant_name: str,
+    vertical_pack_slug: str | None = None,
     tenant_slug: str | None = None,
+    brand_color: str | None = None,
     display_name: str | None = None,
     accepted_terms: bool = False,
-    vertical_pack_slug: str | None = None,
-    brand_color: str | None = None,
     user_agent: str | None = None,
     ip_hash: str | None = None,
 ) -> AuthResult:
     service = AuthService(session)
     return await service.signup(
-        kv,
         settings,
-        email=email,
-        password=password,
-        tenant_name=tenant_name,
+        kv,
+        email,
+        password,
+        tenant_name,
+        vertical_pack_slug=vertical_pack_slug,
         tenant_slug=tenant_slug,
+        brand_color=brand_color,
         display_name=display_name,
         accepted_terms=accepted_terms,
-        vertical_pack_slug=vertical_pack_slug,
-        brand_color=brand_color,
         user_agent=user_agent,
         ip_hash=ip_hash,
     )
 
 
-async def current_claims(settings: Settings, access_token: str) -> AccessClaims:
-    from app.services.tokens import access_claims_from_payload
-
-    payload = decode_token(settings, access_token, "access")
-    return access_claims_from_payload(payload)
-
-
 __all__ = [
     "AuthResult",
     "AuthService",
-    "DUMMY_HASH",
-    "change_password",
-    "current_claims",
-    "get_user",
-    "hash_refresh_token",
     "login",
-    "logout",
-    "new_refresh_token",
     "refresh",
     "signup",
-    "slugify_tenant_name",
+    "switch_tenant",
 ]

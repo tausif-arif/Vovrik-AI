@@ -237,8 +237,8 @@ async def post_create_tenant(
 
     repo = AuthRepository(session)
     slug = slugify_tenant_name(payload.tenant_name).strip().lower()
-    taken = await session.execute(select(Tenant).where(Tenant.slug == slug))
-    if taken.scalar_one_or_none() is not None:
+    taken = await repo.get_tenant_by_slug(slug)
+    if taken is not None:
         slug = f"{slug}-{str(uuid.uuid4())[:8]}"
 
     tenant_settings = {
@@ -251,16 +251,12 @@ async def post_create_tenant(
         "brand_color": _brand_colour(None),
     }
 
-    new_tenant = Tenant(
-        id=uuid.uuid4(),
+    new_tenant = await repo.create_tenant(
         slug=slug,
         name=payload.tenant_name.strip(),
         vertical_pack_slug="sales",
-        status="active",
         settings=tenant_settings,
     )
-    session.add(new_tenant)
-    await session.flush()
 
     await repo.create_membership(claims.user_id, new_tenant.id, role="owner")
     await session.commit()
