@@ -50,8 +50,8 @@ export type SignupInput = {
   email: string;
   password: string;
   tenantName: string;
-  /** Decides the agent's guardrails, so it is part of creating the account. */
-  verticalPack: Industry;
+  verticalPack?: string;
+  businessType?: string;
   brandColor?: string;
   tenantSlug?: string;
   displayName?: string;
@@ -68,17 +68,18 @@ export const signup = (input: SignupInput) =>
       tenant_name: input.tenantName,
       tenant_slug: input.tenantSlug || undefined,
       display_name: input.displayName || undefined,
-      vertical_pack: input.verticalPack,
+      vertical_pack: input.verticalPack || input.businessType || undefined,
+      business_type: input.businessType || input.verticalPack || undefined,
       brand_color: input.brandColor || undefined,
       accepted_terms: input.acceptedTerms,
     },
   });
 
-export const login = (email: string, password: string, tenantId?: string) =>
+export const login = (email: string, password: string) =>
   apiFetch<SessionResponse>("/v1/auth/login", {
     method: "POST",
     anonymous: true,
-    body: { email, password, ...(tenantId ? { tenant_id: tenantId } : {}) },
+    body: { email, password },
   });
 
 /**
