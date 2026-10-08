@@ -271,16 +271,9 @@ async def post_create_tenant(
 
 @router.get("/me", response_model=MeResponse)
 async def get_me(
-    request: Request,
-    settings: settings_dep,
-    _: claims_dep,
+    claims: claims_dep,
 ) -> MeResponse:
     """Who am I? Reads only the JWT access token, never costs a DB query."""
-    from app.features.auth.service import current_claims
-
-    claims: AccessClaims = await current_claims(
-        settings, request.headers.get("authorization", "")[7:].strip()
-    )
     return MeResponse(
         user_id=claims.user_id,
         email=claims.email,

@@ -442,6 +442,38 @@ class AuthService:
             settings, user, tenant.id, "owner", user_agent, ip_hash, family_id=None
         )
 
+    async def get_user(self, user_id: uuid.UUID) -> User:
+        """Fetch a user by ID or raise NotFound."""
+        user = await self.repo.get_user_by_id(user_id)
+        if user is None:
+            raise NotFound("user", str(user_id))
+        return user
+
+    async def change_password(
+        self,
+        user: User,
+        current_password: str,
+        new_password: str,
+    ) -> None:
+        """Verify current password, update password hash, and revoke all active sessions."""
+        if not verify_password(current_password, user.password_hash):
+            raise BadCredentials("current password is not correct")
+
+        if len(new_password) < 8:
+            raise ValidationFailed("password is too short")
+
+        user.password_hash = hash_password(new_password)
+        await self.repo.revoke_all_user_tokens(user.id)
+        await self.session.flush()
+
+    async def logout(self, presented_token: str) -> None:
+        """Revoke a refresh token on user logout."""
+        token_hash = hash_refresh_token(presented_token)
+        stored = await self.repo.get_refresh_token(token_hash)
+        if stored is not None and stored.revoked_at is None:
+            await self.repo.revoke_token(stored)
+            await self.session.flush()
+
 
 # Standalone function aliases to preserve drop-in compatibility across legacy call sites
 async def login(
