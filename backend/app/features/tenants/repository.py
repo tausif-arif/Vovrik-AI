@@ -18,11 +18,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.tenants.models import ApiKey, Tenant, TenantDomain
 from app.models.audit import AuditLog
+from app.models.knowledge import KnowledgeChunk
 
 
 class TenantRepository:
@@ -164,6 +165,31 @@ class TenantRepository:
         api_key.is_active = False
         await self.session.flush()
 
+    async def count_indexed_chunks(self, tenant_id: uuid.UUID) -> int:
+        """Count chunks ready in the vector index for answering questions."""
+        stmt = (
+            select(func.count(KnowledgeChunk.id))
+            .where(
+                KnowledgeChunk.tenant_id == tenant_id,
+                KnowledgeChunk.embedding_state == "indexed",
+            )
+        )
+        result = await self.session.execute(stmt)
+        return int(result.scalar_one() or 0)
+
+    async def count_active_widget_keys(self, tenant_id: uuid.UUID) -> int:
+        """Count active, non-revoked public widget keys."""
+        stmt = (
+            select(func.count(ApiKey.id))
+            .where(
+                ApiKey.tenant_id == tenant_id,
+                ApiKey.key_type == "widget_public",
+                ApiKey.revoked_at.is_(None),
+            )
+        )
+        result = await self.session.execute(stmt)
+        return int(result.scalar_one() or 0)
+
     # -------------------------------------------------------------------------
     # Audit Logging
     # -------------------------------------------------------------------------
@@ -175,6 +201,7 @@ class TenantRepository:
         action: str,
         target_type: str,
         target_id: str,
+        before: dict[str, Any] | None = None,
         after: dict[str, Any] | None = None,
     ) -> AuditLog:
         """Record an administrative audit log event."""
@@ -185,6 +212,7 @@ class TenantRepository:
             action=action,
             target_type=target_type,
             target_id=target_id,
+            before=before or {},
             after=after or {},
         )
         self.session.add(log)

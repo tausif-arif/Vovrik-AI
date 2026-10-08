@@ -29,10 +29,13 @@ from sqlalchemy import text
 
 from app import __version__
 from app.api.middleware import AccessLogMiddleware, RequestIdMiddleware
-from app.api.routers import admin, catalog_admin, health, widget, widget_home, widget_turn
+from app.api.routers import health, widget_home
+from app.features.analytics.routes import router as analytics_router
 from app.features.auth.routes import router as auth_router
 from app.features.catalog.routes import router as catalog_router
+from app.features.chat.routes import router as chat_router
 from app.features.knowledge.routes import router as knowledge_router
+from app.features.leads.routes import router as leads_router
 from app.features.tenants.routes import router as tenants_router
 from app.config import Settings, get_settings
 from app.db.session import dispose_engine, init_engine
@@ -160,13 +163,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tenants_router)
     app.include_router(catalog_router)
     app.include_router(knowledge_router)
-    app.include_router(widget.router)
+    app.include_router(chat_router)
+    app.include_router(leads_router)
+    app.include_router(analytics_router)
     app.include_router(widget_home.router)
-    app.include_router(widget_turn.router)
-    # Gated on the tenant's own config, not a build flag, so a deployment can be
-    # opened up without shipping a new image.
-    app.include_router(admin.router)
-    app.include_router(catalog_admin.router)
 
     _install_exception_handlers(app)
     return app

@@ -116,3 +116,14 @@ async def test_knowledge_service_workflows(db_session: AsyncSession, make_tenant
 
     remaining_docs = await service.list_documents(tenant.id)
     assert len(remaining_docs) == 0
+
+    # 5. Multimodal Document Extraction fallback shape
+    extracted_data = await service.extract_from_document(
+        filename="hotel_menu.txt",
+        content=b"Sunset Resort Breakfast Menu: Pancakes $12, Coffee $4, Omelette $14.",
+        llm=None,
+    )
+    assert extracted_data["business_name"] == "hotel_menu.txt"
+    assert "Sunset Resort Breakfast Menu" in extracted_data["extracted_text"]
+    assert "greeting" in extracted_data
+    assert "chips" in extracted_data

@@ -41,6 +41,11 @@ class WidgetSession:
     locale: str
     timezone: str
 
+    @property
+    def visitor_hash(self) -> str:
+        """Alias for visitor_id for backward compatibility."""
+        return self.visitor_id
+
 
 def hash_visitor(ip: str | None, user_agent: str | None, salt: str) -> str:
     """Stable, non-reversible visitor fingerprint."""

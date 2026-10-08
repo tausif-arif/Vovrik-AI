@@ -9,16 +9,19 @@ from __future__ import annotations
 import uuid
 from typing import Sequence
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.api.deps import admin_session_dep, claims_dep, settings_dep
 from app.features.tenants.schemas import (
+    AgentConfigResponse,
+    AgentSettingsRequest,
     ApiKeyCreateRequest,
     ApiKeyResponse,
     CreatedKeyResponse,
     DomainCreateRequest,
     DomainResponse,
     OnboardingActivateRequest,
+    OnboardingActivateResponse,
     TenantDetailResponse,
     TenantUpdateRequest,
 )
@@ -55,17 +58,55 @@ async def patch_my_tenant(
     return TenantDetailResponse.model_validate(updated)
 
 
-@router.post("/onboarding/activate", response_model=TenantDetailResponse)
-async def activate_workspace(
-    payload: OnboardingActivateRequest,
+# -----------------------------------------------------------------------------
+# Conversational Agent Configuration Endpoints
+# -----------------------------------------------------------------------------
+
+@router.get("/agent", response_model=AgentConfigResponse)
+async def get_agent(
     session: admin_session_dep,
     claims: claims_dep,
-) -> TenantDetailResponse:
+) -> AgentConfigResponse:
+    """The caller's agent configuration, readiness checklist, and missing requirements."""
+    service = TenantService(session)
+    return await service.get_agent_config(claims.tenant_id)
+
+
+@router.put("/agent")
+async def update_agent(
+    payload: AgentSettingsRequest,
+    session: admin_session_dep,
+    claims: claims_dep,
+) -> dict:
+    """Create or update the tenant's agent configuration and trigger audit trail."""
+    service = TenantService(session)
+    result = await service.update_agent_settings(
+        tenant_id=claims.tenant_id,
+        actor_user_id=claims.user_id,
+        payload=payload,
+    )
+    await session.commit()
+    return result
+
+
+@router.post("/onboarding/activate", response_model=OnboardingActivateResponse)
+async def activate_workspace(
+    payload: OnboardingActivateRequest,
+    request: Request,
+    session: admin_session_dep,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> OnboardingActivateResponse:
     """Activate new tenant workspace during initial onboarding."""
     service = TenantService(session)
-    activated = await service.activate_onboarding(claims.tenant_id, payload)
+    result = await service.activate_onboarding(
+        tenant_id=claims.tenant_id,
+        payload=payload,
+        settings=settings,
+        request=request,
+    )
     await session.commit()
-    return TenantDetailResponse.model_validate(activated)
+    return result
 
 
 # -----------------------------------------------------------------------------

@@ -66,11 +66,29 @@ class OnboardingActivateRequest(BaseModel):
     """Onboarding completion payload for initial tenant workspace activation."""
     model_config = ConfigDict(extra="ignore")
 
-    business_name: str = Field(min_length=1, max_length=255)
-    business_type: str = Field(default="general", max_length=100)
-    website_url: str | None = Field(default=None, max_length=500)
-    greeting: str | None = Field(default=None, max_length=500)
-    brand_color: str | None = Field(default=None, max_length=7)
+    business_name: str | None = None
+    business_description: str | None = None
+    business_type: str | None = None
+    website_url: str | None = None
+    greeting: str | None = None
+    brand_color: str | None = None
+    chips: list[Any] = Field(default_factory=list)
+    offerings: list[Any] = Field(default_factory=list)
+    customer_tasks: list[Any] = Field(default_factory=list)
+    actions: list[Any] = Field(default_factory=list)
+    knowledge_text: Any = ""
+    source_url: str | None = None
+
+
+class OnboardingActivateResponse(BaseModel):
+    """Response returned upon successful onboarding workspace activation."""
+    model_config = ConfigDict(extra="ignore")
+
+    status: str = "active"
+    api_key: str
+    tenant_id: str
+    business_name: str
+    offerings_count: int = 0
 
 
 # -----------------------------------------------------------------------------
@@ -148,13 +166,61 @@ class CreatedKeyResponse(BaseModel):
     allowed_origins: list[str]
 
 
+# -----------------------------------------------------------------------------
+# Agent Configuration Schemas
+# -----------------------------------------------------------------------------
+
+class AgentAction(BaseModel):
+    """A human contact action button rendered in the chat widget."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(min_length=1, max_length=40)
+    label: str = Field(min_length=1, max_length=60)
+    kind: Literal["phone", "email", "form", "link"] = "link"
+    value: str = Field(min_length=1, max_length=2048)
+
+
+class AgentSettingsRequest(BaseModel):
+    """Client configuration for the tenant's conversational agent."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    business_name: str | None = Field(default=None, max_length=120)
+    greeting: str | None = Field(default=None, max_length=400)
+    tone: str | None = Field(default=None, max_length=400)
+    languages: list[str] = Field(default_factory=list, max_length=8)
+    placeholder: str | None = Field(default=None, max_length=200)
+    chips: list[Any] = Field(default_factory=list)
+    actions: list[AgentAction | dict[str, Any]] = Field(default_factory=list)
+    brand_color: str | None = Field(default=None, max_length=20)
+
+
+class AgentConfigResponse(BaseModel):
+    """Active agent settings combined with onboarding readiness checklist."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    tenant_name: str
+    vertical_pack: str | None = None
+    settings: dict[str, Any]
+    indexed_chunks: int
+    widget_keys: int
+    ready: bool
+    missing: list[str]
+
+
 __all__ = [
+    "AgentAction",
+    "AgentConfigResponse",
+    "AgentSettingsRequest",
     "ApiKeyCreateRequest",
     "ApiKeyResponse",
     "CreatedKeyResponse",
     "DomainCreateRequest",
     "DomainResponse",
     "OnboardingActivateRequest",
+    "OnboardingActivateResponse",
     "TenantDetailResponse",
     "TenantUpdateRequest",
 ]

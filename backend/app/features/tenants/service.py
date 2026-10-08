@@ -28,11 +28,14 @@ from app.errors import Conflict, NotFound, ValidationFailed
 from app.features.tenants.models import ApiKey, Tenant, TenantDomain
 from app.features.tenants.repository import TenantRepository
 from app.features.tenants.schemas import (
+    AgentConfigResponse,
+    AgentSettingsRequest,
     ApiKeyCreateRequest,
     ApiKeyResponse,
     CreatedKeyResponse,
     DomainCreateRequest,
     OnboardingActivateRequest,
+    OnboardingActivateResponse,
     TenantUpdateRequest,
 )
 from app.services import api_keys as api_keys_service
@@ -91,38 +94,390 @@ class TenantService:
             updated_settings=settings_update if settings_update else None,
         )
 
+    # -------------------------------------------------------------------------
+    # Conversational Agent Configuration
+    # -------------------------------------------------------------------------
+
+    async def get_agent_config(self, tenant_id: uuid.UUID) -> AgentConfigResponse:
+        """Fetch tenant agent settings together with onboarding readiness checklist."""
+        tenant = await self.get_tenant(tenant_id)
+        settings = dict(tenant.settings or {})
+
+        indexed_chunks = await self.repo.count_indexed_chunks(tenant_id)
+        widget_keys = await self.repo.count_active_widget_keys(tenant_id)
+
+        missing: list[str] = []
+        if not settings.get("actions"):
+            missing.append("Add a contact action (WhatsApp, phone or email) so visitors can reach you.")
+        if widget_keys == 0:
+            missing.append("Create a widget key to embed the agent on your site.")
+        if indexed_chunks == 0:
+            missing.append("Upload something your agent can answer from (policies, FAQs, product info).")
+        if not tenant.vertical_pack_slug:
+            missing.append("Choose a vertical template.")
+
+        return AgentConfigResponse(
+            tenant_name=tenant.name,
+            vertical_pack=tenant.vertical_pack_slug,
+            settings=settings,
+            indexed_chunks=indexed_chunks,
+            widget_keys=widget_keys,
+            ready=len(missing) == 0,
+            missing=missing,
+        )
+
+    async def update_agent_settings(
+        self,
+        tenant_id: uuid.UUID,
+        actor_user_id: uuid.UUID | None,
+        payload: AgentSettingsRequest,
+    ) -> dict[str, Any]:
+        """Update agent settings (branding, greeting, chips, actions, home_blocks)."""
+        tenant = await self.get_tenant(tenant_id)
+        previous_settings = dict(tenant.settings or {})
+        settings = dict(previous_settings)
+
+        dumped = payload.model_dump(exclude_unset=True)
+        for field, value in dumped.items():
+            if value is not None:
+                settings[field] = value
+
+        if payload.business_name:
+            tenant.name = payload.business_name
+            settings["business_name"] = payload.business_name
+
+        branding = dict(settings.get("branding") or {})
+        if payload.brand_color:
+            branding["primary_color"] = payload.brand_color
+            settings["brand_color"] = payload.brand_color
+        if payload.business_name:
+            branding["widget_title"] = payload.business_name
+        settings["branding"] = branding
+
+        # Synchronize home_blocks if they exist
+        if "home_blocks" in settings and isinstance(settings["home_blocks"], list):
+            for block in settings["home_blocks"]:
+                if block.get("type") == "hero" and payload.greeting:
+                    block["greeting"] = payload.greeting
+                if block.get("type") == "hero" and payload.business_name:
+                    block["tagline"] = f"Welcome to {payload.business_name}"
+                if block.get("type") == "ask_anything" and payload.business_name:
+                    block["placeholder"] = f"Ask anything about {payload.business_name}..."
+                if block.get("type") == "quick_actions" and payload.chips is not None:
+                    new_actions = []
+                    for c in payload.chips:
+                        label = c if isinstance(c, str) else c.get("label", str(c))
+                        new_actions.append({
+                            "id": label.lower().replace(" ", "-"),
+                            "label": label,
+                            "kind": "suggestion",
+                            "type": "suggestion",
+                        })
+                    block["actions"] = new_actions
+
+        tenant.settings = settings
+        if actor_user_id:
+            await self.repo.record_audit_log(
+                tenant_id=tenant_id,
+                actor_user_id=actor_user_id,
+                action="agent.updated",
+                target_type="tenant",
+                target_id=str(tenant.id),
+                before={"settings": previous_settings},
+                after={"settings": settings},
+            )
+
+        await self.session.flush()
+        return {"settings": settings}
+
     async def activate_onboarding(
-        self, tenant_id: uuid.UUID, payload: OnboardingActivateRequest
-    ) -> Tenant:
-        """Complete the onboarding wizard for a new business workspace."""
+        self,
+        tenant_id: uuid.UUID,
+        payload: OnboardingActivateRequest,
+        settings: Any | None = None,
+        request: Any | None = None,
+    ) -> OnboardingActivateResponse:
+        """Commit the discovered ontology to the database and activate the tenant's agent."""
+        import re
+        import json
+        from sqlalchemy import func, select
+        from app.models.catalog import CatalogItem
+        from app.models.config_tables import DomainProfile
+        from app.services import ingest as ingest_service
+        from app.services import api_keys as api_keys_service
+
         tenant = await self.get_tenant(tenant_id)
 
-        settings_update: dict[str, Any] = {
-            "business_name": payload.business_name.strip(),
-            "business_type": payload.business_type.strip(),
-        }
-        if payload.greeting:
-            settings_update["greeting"] = payload.greeting.strip()
-        if payload.brand_color:
-            settings_update["brand_color"] = payload.brand_color
+        business_name = (payload.business_name or "").strip() or tenant.name
+        greeting = (payload.greeting or "").strip() or "Hello! How can I help you today?"
+        brand_color = (payload.brand_color or "").strip() or "#171717"
+        business_description = payload.business_description or ""
+        business_type = payload.business_type or "general"
 
-        # If website URL is supplied, register it as an allowed origin
-        if payload.website_url:
-            clean_origin = payload.website_url.strip().rstrip("/")
+        tenant.name = business_name
+        tenant.status = "active"
+
+        existing_settings = dict(tenant.settings or {})
+
+        # 1. Build widget quick_action chips
+        quick_action_items: list[dict[str, Any]] = []
+        for chip in (payload.chips or []):
+            label = chip if isinstance(chip, str) else (chip.get("label") if isinstance(chip, dict) else str(chip))
+            label = str(label).strip()
+            if not label:
+                continue
+            quick_action_items.append({
+                "id": re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "chip",
+                "label": label,
+                "kind": "suggestion",
+                "type": "suggestion",
+            })
+
+        # 2. Build featured products & services (offerings) for widget home tab
+        featured_block_items: list[dict[str, Any]] = []
+        raw_offerings = [o for o in (payload.offerings or []) if isinstance(o, dict)]
+        for item in raw_offerings[:6]:
+            item_name = str(item.get("name") or "Offering").strip()
+            item_type = str(item.get("entity_type") or item.get("type") or "Product")
+            price_val = None
+            if item.get("price_min") is not None:
+                price_val = item.get("price_min")
+            elif isinstance(item.get("attributes"), dict) and isinstance(item.get("attributes", {}).get("price"), (int, float)):
+                price_val = item.get("attributes", {}).get("price")
+
+            featured_block_items.append({
+                "id": item_name,
+                "name": item_name,
+                "entity_type": item_type,
+                "description": str(item.get("description") or "")[:200],
+                "image_url": item.get("image_url") if isinstance(item.get("image_url"), str) else None,
+                "price_min": price_val,
+                "currency": str(item.get("currency") or "₹"),
+            })
+
+        # 3. Assemble home_blocks
+        home_blocks: list[dict[str, Any]] = [
+            {
+                "type": "hero",
+                "id": "hero_main",
+                "order": 0,
+                "greeting": greeting,
+                "tagline": business_description or f"Welcome to {business_name}",
+            },
+            {
+                "type": "ask_anything",
+                "id": "ask_main",
+                "order": 1,
+                "placeholder": f"Ask anything about {business_name}...",
+            },
+            {
+                "type": "quick_actions",
+                "id": "quick_actions_main",
+                "order": 2,
+                "actions": quick_action_items,
+            },
+        ]
+
+        if featured_block_items:
+            home_blocks.append({
+                "type": "featured_items",
+                "id": "featured_offerings",
+                "title": "Featured Products & Services",
+                "order": 3,
+                "items": featured_block_items,
+            })
+
+        valid_actions = [a for a in (payload.actions or []) if isinstance(a, dict)]
+        if valid_actions:
+            home_blocks.append({
+                "type": "contact_actions",
+                "id": "contact_actions_main",
+                "order": 4,
+                "actions": valid_actions,
+            })
+
+        name_words = business_name.split()
+        avatar_initials = "".join([w[0] for w in name_words[:2]]).upper() if name_words else "AI"
+
+        merged_settings = {
+            **existing_settings,
+            "business_name": business_name,
+            "persona_name": f"{business_name} Assistant",
+            "business_description": business_description,
+            "business_type": business_type,
+            "greeting": greeting,
+            "branding": {
+                "primary_color": brand_color,
+                "widget_title": business_name,
+                "avatar_initials": avatar_initials,
+            },
+            "chips": quick_action_items,
+            "customer_tasks": payload.customer_tasks or [],
+            "actions": valid_actions,
+            "contact_actions": valid_actions,
+            "home_blocks": home_blocks,
+            "source_url": payload.source_url or payload.website_url,
+        }
+        tenant.settings = merged_settings
+
+        # 4. Insert discovered offerings into CatalogItem
+        for i, item in enumerate(raw_offerings):
+            name = str(item.get("name") or f"Offering {i+1}").strip()
+            raw_slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50]
+            slug = f"{raw_slug or 'item'}-{uuid.uuid4().hex[:6]}"
+            entity_type = str(item.get("type") or "offering").strip()
+            desc = str(item.get("description") or "").strip()
+            attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+            price_state = item.get("price_state")
+            if price_state not in ("live", "on_request", "unknown", "stale"):
+                price_state = "on_request"
+
+            media = []
+            if item.get("image_url") and isinstance(item.get("image_url"), str):
+                media = [{"url": item["image_url"], "type": "image"}]
+
+            catalog_item = CatalogItem(
+                tenant_id=tenant_id,
+                name=name,
+                slug=slug,
+                entity_type=entity_type,
+                description=desc,
+                attributes=attrs,
+                price_state=price_state,
+                availability_state="available",
+                media=media,
+                source={"source_url": payload.source_url or payload.website_url or "onboarding"},
+                status="active",
+                is_published=True,
+                search_text=f"{name} {desc} {json.dumps(attrs)}",
+            )
+            self.session.add(catalog_item)
+
+        # 5. Create or update active DomainProfile
+        raw_tasks = payload.customer_tasks if isinstance(payload.customer_tasks, list) else []
+        domain_summary = {
+            "business_type": business_type,
+            "offerings_count": len(raw_offerings),
+            "tasks": raw_tasks,
+        }
+        domain_content = (
+            f"Business Name: {business_name}\n"
+            f"Description: {business_description or 'N/A'}\n"
+            f"Type: {business_type or 'General'}\n"
+        )
+        existing_profile = (
+            await self.session.execute(
+                select(DomainProfile).where(
+                    DomainProfile.tenant_id == tenant_id,
+                    DomainProfile.is_active.is_(True),
+                )
+            )
+        ).scalars().first()
+
+        if existing_profile:
+            existing_profile.content = domain_content
+            existing_profile.summary = domain_summary
+        else:
+            max_ver = (
+                await self.session.execute(
+                    select(func.coalesce(func.max(DomainProfile.version), 0)).where(
+                        DomainProfile.tenant_id == tenant_id
+                    )
+                )
+            ).scalar_one()
+            profile = DomainProfile(
+                tenant_id=tenant_id,
+                version=int(max_ver) + 1,
+                content=domain_content,
+                summary=domain_summary,
+                is_active=True,
+            )
+            self.session.add(profile)
+
+        # 6. Ingest knowledge text if provided
+        knowledge_str = ""
+        if isinstance(payload.knowledge_text, str):
+            knowledge_str = payload.knowledge_text.strip()
+        elif isinstance(payload.knowledge_text, list):
+            knowledge_str = "\n".join(
+                str(x) if isinstance(x, str) else json.dumps(x)
+                for x in payload.knowledge_text
+                if x
+            ).strip()
+        elif isinstance(payload.knowledge_text, dict):
+            knowledge_str = json.dumps(payload.knowledge_text, indent=2).strip()
+
+        if knowledge_str and len(knowledge_str) >= 20:
+            doc, created = await ingest_service.ingest_document(
+                self.session,
+                tenant_id,
+                title=f"Website Knowledge ({business_name})",
+                text=knowledge_str,
+                source_type="url" if payload.source_url else "manual",
+                source_ref=str(payload.source_url) if payload.source_url else None,
+            )
+            if created and request is not None:
+                try:
+                    await ingest_service.index_chunks(
+                        self.session,
+                        tenant_id,
+                        doc,
+                        getattr(request.app.state, "embeddings", None),
+                        getattr(request.app.state, "vectors", None),
+                    )
+                except Exception:
+                    pass
+
+        # 7. Ensure active widget_public API key exists
+        existing_key = (
+            await self.session.execute(
+                select(ApiKey).where(
+                    ApiKey.tenant_id == tenant_id,
+                    ApiKey.key_type == "widget_public",
+                    ApiKey.revoked_at.is_(None),
+                )
+            )
+        ).scalars().first()
+
+        raw_api_key = None
+        if existing_key:
+            api_key_str = f"{existing_key.key_prefix}..."
+        else:
+            pepper = settings.api_key_hash_pepper if settings and hasattr(settings, "api_key_hash_pepper") else "default_pepper"
+            is_prod = settings.is_production if settings and hasattr(settings, "is_production") else False
+            new_key, issued_raw = api_keys_service.build_api_key(
+                tenant_id=tenant_id,
+                key_type="widget_public",
+                scopes=["widget"],
+                label="Website Widget",
+                pepper=pepper,
+                is_production=is_prod,
+            )
+            self.session.add(new_key)
+            raw_api_key = issued_raw
+            api_key_str = issued_raw
+
+        # 8. Register allowed origin if website URL is given
+        if payload.website_url or payload.source_url:
+            raw_url = payload.website_url or payload.source_url or ""
+            clean_origin = raw_url.strip().rstrip("/")
             if clean_origin.startswith("http://") or clean_origin.startswith("https://"):
-                existing = await self.repo.get_domain_by_origin(tenant_id, clean_origin)
-                if not existing:
+                existing_domain = await self.repo.get_domain_by_origin(tenant_id, clean_origin)
+                if not existing_domain:
                     await self.repo.add_domain(
                         tenant_id=tenant_id,
                         origin=clean_origin,
                         is_widget_origin=True,
                     )
 
-        tenant.status = "active"
-        return await self.repo.update_tenant_settings(
-            tenant=tenant,
-            name=payload.business_name.strip(),
-            updated_settings=settings_update,
+        await self.session.flush()
+
+        return OnboardingActivateResponse(
+            status="active",
+            api_key=raw_api_key or api_key_str,
+            tenant_id=str(tenant.id),
+            business_name=business_name,
+            offerings_count=len(raw_offerings),
         )
 
     # -------------------------------------------------------------------------

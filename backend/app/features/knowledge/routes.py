@@ -1,31 +1,36 @@
-"""FastAPI route definitions for knowledge base management.
+"""FastAPI route definitions for knowledge base management, crawling, and document extraction.
 
-Endpoints are mounted under `/v1/admin/knowledge`.
 All endpoints enforce tenant isolation using `admin_session_dep`.
+Supports both `/v1/admin/...` and `/admin/...` path conventions for seamless frontend compatibility.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, File, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 
 from app.api.deps import admin_session_dep as admin_session
-from app.api.deps import claims_dep
+from app.api.deps import claims_dep, llm_router_dep
 from app.features.knowledge.schemas import (
     ChunkResponse,
+    CrawlRequest,
     DocumentCreateRequest,
     DocumentResponse,
     IngestResultResponse,
 )
 from app.features.knowledge.service import KnowledgeService
 
-router = APIRouter(prefix="/v1/admin/knowledge", tags=["knowledge"])
+router = APIRouter(tags=["knowledge"])
 
 
-@router.get("", response_model=list[DocumentResponse])
-@router.get("/", response_model=list[DocumentResponse])
+# -----------------------------------------------------------------------------
+# Knowledge Base Management
+# -----------------------------------------------------------------------------
+
+@router.get("/v1/admin/knowledge", response_model=list[DocumentResponse])
+@router.get("/admin/knowledge", response_model=list[DocumentResponse])
 async def list_documents(
     session: admin_session,
     claims: claims_dep,
@@ -40,8 +45,8 @@ async def list_documents(
     )
 
 
-@router.post("", response_model=IngestResultResponse, status_code=201)
-@router.post("/", response_model=IngestResultResponse, status_code=201)
+@router.post("/v1/admin/knowledge", response_model=IngestResultResponse, status_code=201)
+@router.post("/admin/knowledge", response_model=IngestResultResponse, status_code=201)
 async def ingest_document(
     payload: DocumentCreateRequest,
     request: Request,
@@ -66,7 +71,8 @@ async def ingest_document(
     return result
 
 
-@router.post("/upload", response_model=IngestResultResponse, status_code=201)
+@router.post("/v1/admin/knowledge/upload", response_model=IngestResultResponse, status_code=201)
+@router.post("/admin/knowledge/upload", response_model=IngestResultResponse, status_code=201)
 async def upload_document(
     request: Request,
     session: admin_session,
@@ -92,7 +98,8 @@ async def upload_document(
     return result
 
 
-@router.get("/chunks", response_model=list[ChunkResponse])
+@router.get("/v1/admin/knowledge/chunks", response_model=list[ChunkResponse])
+@router.get("/admin/knowledge/chunks", response_model=list[ChunkResponse])
 async def list_chunks(
     session: admin_session,
     claims: claims_dep,
@@ -110,7 +117,8 @@ async def list_chunks(
     )
 
 
-@router.get("/{document_id}", response_model=DocumentResponse)
+@router.get("/v1/admin/knowledge/{document_id}", response_model=DocumentResponse)
+@router.get("/admin/knowledge/{document_id}", response_model=DocumentResponse)
 async def get_document(
     document_id: uuid.UUID,
     session: admin_session,
@@ -121,7 +129,8 @@ async def get_document(
     return await service.get_document(tenant_id=claims.tenant_id, document_id=document_id)
 
 
-@router.delete("/{document_id}", status_code=204)
+@router.delete("/v1/admin/knowledge/{document_id}", status_code=204)
+@router.delete("/admin/knowledge/{document_id}", status_code=204)
 async def delete_document(
     document_id: uuid.UUID,
     request: Request,
@@ -138,3 +147,59 @@ async def delete_document(
         vectors=vectors,
     )
     await session.commit()
+
+
+# -----------------------------------------------------------------------------
+# Website Crawling & Multimodal Document Extraction
+# -----------------------------------------------------------------------------
+
+@router.post("/v1/admin/crawl")
+@router.post("/admin/crawl")
+@router.post("/v1/admin/knowledge/crawl")
+async def crawl_website(
+    payload: CrawlRequest,
+    session: admin_session,
+    claims: claims_dep,
+    llm: llm_router_dep,
+) -> dict[str, Any]:
+    """Crawl a website and use LLM to discover business offerings, actions, and knowledge."""
+    service = KnowledgeService(session)
+    try:
+        return await service.crawl_and_extract(
+            url=payload.url,
+            tier=payload.tier,
+            llm=llm,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not crawl or extract data from {payload.url}: {str(exc)}",
+        )
+
+
+@router.post("/v1/admin/extract-upload")
+@router.post("/admin/extract-upload")
+@router.post("/v1/admin/knowledge/extract-upload")
+async def extract_upload(
+    session: admin_session,
+    claims: claims_dep,
+    llm: llm_router_dep,
+    file: UploadFile = File(...),
+    tier: Literal["fast", "strong"] = Form("fast"),
+) -> dict[str, Any]:
+    """Extract business ontology and factual knowledge from an uploaded file."""
+    service = KnowledgeService(session)
+    content = await file.read()
+    filename = file.filename or "uploaded_document"
+    try:
+        return await service.extract_from_document(
+            filename=filename,
+            content=content,
+            tier=tier,
+            llm=llm,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not process document {filename}: {str(exc)}",
+        )

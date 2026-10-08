@@ -68,7 +68,8 @@ class CrawlRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    url: str = Field(min_length=4, max_length=2048, description="Website URL to crawl (e.g. https://example.com)")
+    url: str = Field(min_length=1, max_length=2048, description="Website URL to crawl (e.g. https://example.com)")
+    tier: Literal["fast", "strong"] = "fast"
     max_pages: int = Field(default=10, ge=1, le=50, description="Maximum number of pages to follow")
 
 
