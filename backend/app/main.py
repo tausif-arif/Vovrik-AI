@@ -31,6 +31,8 @@ from app import __version__
 from app.api.middleware import AccessLogMiddleware, RequestIdMiddleware
 from app.api.routers import admin, catalog_admin, health, widget, widget_home, widget_turn
 from app.features.auth.routes import router as auth_router
+from app.features.catalog.routes import router as catalog_router
+from app.features.knowledge.routes import router as knowledge_router
 from app.features.tenants.routes import router as tenants_router
 from app.config import Settings, get_settings
 from app.db.session import dispose_engine, init_engine
@@ -156,6 +158,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth_router)
     app.include_router(tenants_router)
+    app.include_router(catalog_router)
+    app.include_router(knowledge_router)
     app.include_router(widget.router)
     app.include_router(widget_home.router)
     app.include_router(widget_turn.router)
