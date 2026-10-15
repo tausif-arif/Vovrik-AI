@@ -129,6 +129,13 @@ class Settings(BaseSettings):
     langfuse_host: str = "https://cloud.langfuse.com"
     sentry_dsn: str | None = None
 
+    # --- meta whatsapp -----------------------------------------------------
+    meta_app_id: str | None = None
+    meta_app_secret: str | None = None
+    meta_phone_number_id: str | None = None
+    meta_access_token: str | None = None
+    meta_verify_token: str | None = "smart_agent_verify_token_2026"
+
     # --- bootstrap ---------------------------------------------------------
     internal_admin_email: str | None = None
     internal_admin_password: str | None = None

@@ -37,6 +37,7 @@ from app.features.chat.routes import router as chat_router
 from app.features.knowledge.routes import router as knowledge_router
 from app.features.leads.routes import router as leads_router
 from app.features.tenants.routes import router as tenants_router
+from app.features.whatsapp.routes import router as whatsapp_router
 from app.config import Settings, get_settings
 from app.db.session import dispose_engine, init_engine
 from app.errors import AppError, ValidationFailed, problem_response
@@ -166,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat_router)
     app.include_router(leads_router)
     app.include_router(analytics_router)
+    app.include_router(whatsapp_router)
     app.include_router(widget_home.router)
 
     _install_exception_handlers(app)
