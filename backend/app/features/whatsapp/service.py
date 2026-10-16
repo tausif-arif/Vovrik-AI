@@ -33,7 +33,7 @@ from app.agent.graph import graph
 from app.agent.state import MemorySummary
 from app.config import Settings
 from app.db.rls import set_tenant
-from app.errors import Forbidden, ValidationFailed
+from app.errors import Forbidden, NotFound, ValidationFailed
 from app.features.whatsapp.models import (
     META_GRAPH_API_BASE_URL,
     IncomingWhatsAppMessage,
@@ -41,8 +41,11 @@ from app.features.whatsapp.models import (
 )
 from app.features.whatsapp.repository import WhatsAppRepository
 from app.features.whatsapp.schemas import (
+    WhatsAppAdminTestSendRequest,
     WhatsAppOutboundRequest,
     WhatsAppOutboundText,
+    WhatsAppTenantConfigResponse,
+    WhatsAppTenantConfigUpdateRequest,
     WhatsAppWebhookPayload,
 )
 from app.logging import get_logger
@@ -409,3 +412,94 @@ class WhatsAppService:
 
         reply = "\n\n".join(lines).strip()
         return reply or "I'm here to help! What can I assist you with?"
+
+    # -------------------------------------------------------------------------
+    # 5. Client Admin Workspace Settings
+    # -------------------------------------------------------------------------
+
+    async def get_tenant_whatsapp_config(
+        self, tenant_id: uuid.UUID, base_url: str
+    ) -> WhatsAppTenantConfigResponse:
+        """Fetch tenant's WhatsApp configuration status and connection details."""
+        if self.repo is None:
+            raise RuntimeError("Repository session required")
+        tenant = await self.repo.get_tenant_by_id(tenant_id)
+        if tenant is None:
+            raise NotFound("Tenant not found")
+
+        settings_dict = tenant.settings or {}
+        wa_cfg = settings_dict.get("whatsapp", {})
+
+        phone_number_id = wa_cfg.get("phone_number_id") or (self.settings.meta_phone_number_id if self.settings else None)
+        token = wa_cfg.get("access_token") or (self.settings.meta_access_token if self.settings else None)
+        has_token = bool(token and token.strip())
+        preview = f"{token[:6]}...{token[-4:]}" if has_token and len(token) > 10 else None
+
+        verify_token = (
+            wa_cfg.get("verify_token")
+            or (self.settings.meta_verify_token if self.settings else None)
+            or "smart_agent_verify_token_2026"
+        )
+        clean_base = base_url.rstrip("/")
+        webhook_url = f"{clean_base}/api/v1/integrations/whatsapp/webhook"
+
+        is_connected = bool(phone_number_id and has_token)
+        is_enabled = wa_cfg.get("is_enabled", True) if is_connected else False
+
+        return WhatsAppTenantConfigResponse(
+            is_connected=is_connected,
+            is_enabled=is_enabled,
+            phone_number_id=phone_number_id,
+            business_phone_number=wa_cfg.get("business_phone_number"),
+            has_access_token=has_token,
+            access_token_preview=preview,
+            webhook_url=webhook_url,
+            verify_token=verify_token,
+        )
+
+    async def update_tenant_whatsapp_config(
+        self, tenant_id: uuid.UUID, payload: WhatsAppTenantConfigUpdateRequest, base_url: str
+    ) -> WhatsAppTenantConfigResponse:
+        """Update or connect tenant's WhatsApp credentials."""
+        if self.repo is None or self.session is None:
+            raise RuntimeError("Repository session required")
+        tenant = await self.repo.get_tenant_by_id(tenant_id)
+        if tenant is None:
+            raise NotFound("Tenant not found")
+
+        current_settings = dict(tenant.settings or {})
+        current_wa = dict(current_settings.get("whatsapp", {}))
+
+        clean_phone_id = payload.phone_number_id.strip()
+        current_wa["phone_number_id"] = clean_phone_id
+        current_wa["is_enabled"] = payload.is_enabled
+        if payload.business_phone_number is not None:
+            current_wa["business_phone_number"] = payload.business_phone_number.strip()
+        if payload.access_token and payload.access_token.strip():
+            current_wa["access_token"] = payload.access_token.strip()
+
+        current_settings["whatsapp"] = current_wa
+        tenant.settings = current_settings
+        await self.session.flush()
+
+        return await self.get_tenant_whatsapp_config(tenant_id, base_url)
+
+    async def disconnect_tenant_whatsapp(self, tenant_id: uuid.UUID) -> None:
+        """Disconnect WhatsApp integration by clearing tenant WhatsApp settings."""
+        if self.repo is None or self.session is None:
+            raise RuntimeError("Repository session required")
+        tenant = await self.repo.get_tenant_by_id(tenant_id)
+        if tenant is None:
+            raise NotFound("Tenant not found")
+
+        current_settings = dict(tenant.settings or {})
+        if "whatsapp" in current_settings:
+            current_settings["whatsapp"] = {
+                "is_enabled": False,
+                "phone_number_id": None,
+                "access_token": None,
+                "business_phone_number": None,
+            }
+            tenant.settings = current_settings
+            await self.session.flush()
+

@@ -60,6 +60,15 @@ class WhatsAppRepository:
         fallback_result = await self.session.execute(fallback_stmt)
         return fallback_result.scalar_one_or_none()
 
+    async def get_tenant_by_id(self, tenant_id: uuid.UUID) -> Tenant | None:
+        """Fetch tenant by ID."""
+        stmt = (
+            select(Tenant)
+            .where(Tenant.id == tenant_id, Tenant.deleted_at.is_(None))
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_or_create_conversation(
         self,
         tenant_id: uuid.UUID,

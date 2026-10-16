@@ -21,9 +21,14 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import bypass_session_dep, settings_dep
+from app.api.deps import admin_session_dep, bypass_session_dep, claims_dep, settings_dep
 from app.config import Settings
-from app.features.whatsapp.schemas import WhatsAppWebhookPayload
+from app.features.whatsapp.schemas import (
+    WhatsAppAdminTestSendRequest,
+    WhatsAppTenantConfigResponse,
+    WhatsAppTenantConfigUpdateRequest,
+    WhatsAppWebhookPayload,
+)
 from app.features.whatsapp.service import WhatsAppService
 from app.logging import get_logger
 
@@ -82,10 +87,23 @@ async def handle_whatsapp_webhook(
         logger.warning("whatsapp_webhook_signature_rejected")
         raise HTTPException(status_code=403, detail="Invalid X-Hub-Signature-256 signature")
 
-    # Extract customer messages (ignoring statuses/receipts)
+    # Log delivery status events from Meta (sent, delivered, read, failed)
+    for entry in payload.entry:
+        for change in entry.changes:
+            for st in change.value.statuses:
+                logger.info(
+                    "whatsapp_delivery_status_update",
+                    extra={
+                        "status": st.status,
+                        "recipient": st.recipient_id,
+                        "errors": st.errors,
+                    },
+                )
+
+    # Extract customer messages (ignoring pure statuses/receipts)
     messages = service.parse_webhook_messages(payload)
     if not messages:
-        return {"status": "ignored_no_user_messages"}
+        return {"status": "ok", "detail": "receipt_or_status_processed"}
 
     # Process messages sequentially through the agent
     for msg in messages:
@@ -189,4 +207,114 @@ async def test_send_whatsapp_message(
         "phone_number_id": phone_id,
         "type": "template" if body.use_template else "text",
     }
+
+
+# -----------------------------------------------------------------------------
+# 4. Client Admin Operations Endpoints (/v1/admin/integrations/whatsapp)
+# -----------------------------------------------------------------------------
+
+admin_whatsapp_router = APIRouter(prefix="/v1/admin/integrations/whatsapp", tags=["WhatsApp Admin"])
+
+
+@admin_whatsapp_router.get("", response_model=WhatsAppTenantConfigResponse)
+async def get_tenant_whatsapp_settings(
+    request: Request,
+    session: admin_session_dep,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> WhatsAppTenantConfigResponse:
+    """Fetch active workspace WhatsApp integration state."""
+    service = WhatsAppService(session, settings)
+    base_url = str(request.base_url)
+    return await service.get_tenant_whatsapp_config(claims.tenant_id, base_url)
+
+
+@admin_whatsapp_router.put("", response_model=WhatsAppTenantConfigResponse)
+async def update_tenant_whatsapp_settings(
+    payload: WhatsAppTenantConfigUpdateRequest,
+    request: Request,
+    session: admin_session_dep,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> WhatsAppTenantConfigResponse:
+    """Save or update tenant's WhatsApp credentials."""
+    service = WhatsAppService(session, settings)
+    base_url = str(request.base_url)
+    updated = await service.update_tenant_whatsapp_config(claims.tenant_id, payload, base_url)
+    await session.commit()
+    return updated
+
+
+@admin_whatsapp_router.post("/disconnect")
+async def disconnect_tenant_whatsapp_channel(
+    session: admin_session_dep,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> dict[str, str]:
+    """Disconnect and disable WhatsApp replies for this tenant."""
+    service = WhatsAppService(session, settings)
+    await service.disconnect_tenant_whatsapp(claims.tenant_id)
+    await session.commit()
+    return {"status": "disconnected"}
+
+
+@admin_whatsapp_router.post("/test-send")
+async def admin_test_send_whatsapp_message(
+    payload: WhatsAppAdminTestSendRequest,
+    session: admin_session_dep,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> dict[str, Any]:
+    """Send test message from tenant's configured WhatsApp credentials."""
+    service = WhatsAppService(session, settings)
+    if service.repo is None:
+        raise HTTPException(status_code=500, detail="Database session not available")
+
+    tenant = await service.repo.get_tenant_by_id(claims.tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant workspace not found")
+
+    wa_cfg = (tenant.settings or {}).get("whatsapp", {})
+    phone_id = wa_cfg.get("phone_number_id") or settings.meta_phone_number_id
+    token = wa_cfg.get("access_token") or settings.meta_access_token
+
+    if not phone_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Meta Phone Number ID must be configured in your WhatsApp settings before testing.",
+        )
+
+    if not token:
+        raise HTTPException(
+            status_code=400,
+            detail="Meta Access Token must be configured in your WhatsApp settings before testing.",
+        )
+
+    clean_to = "".join(c for c in payload.to_phone if c.isdigit())
+    if len(clean_to) < 7:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid recipient phone number. Please include the country code (e.g. 919876543210).",
+        )
+
+    success, error_detail = await service.send_whatsapp_message(
+        phone_number_id=phone_id,
+        to_phone=clean_to,
+        text_body=payload.message if not payload.use_template else None,
+        template_name="hello_world" if payload.use_template else None,
+        access_token=token,
+    )
+
+    if not success:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Meta Graph API error: {error_detail}",
+        )
+
+    return {
+        "status": "delivered",
+        "to": clean_to,
+        "type": "template" if payload.use_template else "text",
+    }
+
 

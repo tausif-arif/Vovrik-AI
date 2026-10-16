@@ -15,7 +15,8 @@ import {
   Loader2, 
   ExternalLink,
   Bot,
-  Activity
+  Activity,
+  Smartphone
 } from "lucide-react";
 import { useSession } from "../../../auth/hooks/useSession";
 import { fetchApi } from "../../../../lib/api";
@@ -32,6 +33,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { label: "Overview", path: "/dashboard/home", icon: <Home className="h-4 w-4" /> },
   { label: "Conversations", path: "/dashboard/conversations", icon: <MessageSquare className="h-4 w-4" /> },
+  { label: "WhatsApp AI", path: "/dashboard/whatsapp", icon: <Smartphone className="h-4 w-4 text-[#25D366]" />, badge: "AI" },
   { label: "Train & Catalog", path: "/dashboard/train", icon: <BookOpen className="h-4 w-4" /> },
   { label: "Widget Studio", path: "/dashboard/design", icon: <Palette className="h-4 w-4" /> },
   { label: "Settings", path: "/dashboard/settings", icon: <Settings className="h-4 w-4" /> },

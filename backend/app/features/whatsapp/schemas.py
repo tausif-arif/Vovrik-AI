@@ -70,6 +70,8 @@ class WhatsAppStatusItem(BaseModel):
     status: Literal["sent", "delivered", "read", "failed"]
     timestamp: str
     recipient_id: str
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+
 
 
 class WhatsAppValue(BaseModel):
@@ -142,3 +144,35 @@ class WhatsAppSendResult(BaseModel):
     messaging_product: str = "whatsapp"
     contacts: list[dict[str, Any]] = Field(default_factory=list)
     messages: list[dict[str, Any]] = Field(default_factory=list)
+
+
+# -----------------------------------------------------------------------------
+# 4. Client Admin Configuration Schemas
+# -----------------------------------------------------------------------------
+
+class WhatsAppTenantConfigResponse(BaseModel):
+    """Client-facing configuration status for the tenant's WhatsApp channel."""
+    is_connected: bool = Field(..., description="Whether WhatsApp integration is configured and ready")
+    is_enabled: bool = Field(default=True, description="Whether the AI agent actively replies on WhatsApp")
+    phone_number_id: str | None = Field(default=None, description="Meta Phone Number ID")
+    business_phone_number: str | None = Field(default=None, description="Display/human-readable business phone number")
+    has_access_token: bool = Field(default=False, description="Whether a valid Meta access token is saved")
+    access_token_preview: str | None = Field(default=None, description="Masked token preview (e.g. EAAB...39f)")
+    webhook_url: str = Field(..., description="Webhook callback URL to configure in Meta Developer Portal")
+    verify_token: str = Field(..., description="Verify token to enter in Meta Developer Portal")
+
+
+class WhatsAppTenantConfigUpdateRequest(BaseModel):
+    """Payload sent by client admin to save WhatsApp integration credentials."""
+    phone_number_id: str = Field(..., description="Meta Phone Number ID from Meta Developer Dashboard")
+    access_token: str | None = Field(default=None, description="Permanent System User or Temporary Meta Access Token")
+    business_phone_number: str | None = Field(default=None, description="Optional business phone display number")
+    is_enabled: bool = Field(default=True, description="Enable or disable AI replies on WhatsApp")
+
+
+class WhatsAppAdminTestSendRequest(BaseModel):
+    """Test message request dispatched from client admin."""
+    to_phone: str = Field(..., description="Destination recipient phone with country code")
+    use_template: bool = Field(default=False, description="Send Meta's pre-approved hello_world template")
+    message: str = Field(default="Hello from Smart Agent AI!", description="Custom text message if not template")
+
