@@ -2,6 +2,8 @@ import { fetchApi } from "../../../lib/api";
 import {
   WhatsAppAdminTestSendPayload,
   WhatsAppAdminTestSendResult,
+  WhatsAppEmbeddedSignupPayload,
+  WhatsAppMetaAppInfo,
   WhatsAppTenantConfig,
   WhatsAppTenantConfigUpdatePayload,
 } from "../types/whatsapp.types";
@@ -9,6 +11,25 @@ import {
 export const whatsappApi = {
   getConfig: async (): Promise<WhatsAppTenantConfig> => {
     return fetchApi("/admin/integrations/whatsapp");
+  },
+
+  getMetaAppInfo: async (): Promise<WhatsAppMetaAppInfo> => {
+    return fetchApi("/admin/integrations/whatsapp/meta-app-info");
+  },
+
+  quickConnect: async (): Promise<WhatsAppTenantConfig> => {
+    return fetchApi("/admin/integrations/whatsapp/quick-connect", {
+      method: "POST",
+    });
+  },
+
+  embeddedSignup: async (
+    payload: WhatsAppEmbeddedSignupPayload
+  ): Promise<WhatsAppTenantConfig> => {
+    return fetchApi("/admin/integrations/whatsapp/embedded-signup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
   updateConfig: async (

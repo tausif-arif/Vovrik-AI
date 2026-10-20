@@ -3,18 +3,23 @@
 import { useEffect, useState } from "react";
 import {
   useDisconnectWhatsAppMutation,
+  useEmbeddedSignupWhatsAppMutation,
+  useQuickConnectWhatsAppMutation,
   useTestSendWhatsAppMutation,
   useUpdateWhatsAppConfigMutation,
 } from "../query/mutations";
-import { useWhatsAppConfigQuery } from "../query/queries";
+import { useWhatsAppConfigQuery, useWhatsAppMetaAppInfoQuery } from "../query/queries";
+import { WhatsAppEmbeddedSignupPayload } from "../types/whatsapp.types";
 
 export function useWhatsAppSettings() {
   const { data: config, isLoading, isError, refetch } = useWhatsAppConfigQuery();
+  const { data: appInfo } = useWhatsAppMetaAppInfoQuery();
 
   const [phoneNumberId, setPhoneNumberId] = useState("");
   const [accessToken, setAccessToken] = useState("");
   const [businessPhoneNumber, setBusinessPhoneNumber] = useState("");
   const [isEnabled, setIsEnabled] = useState(true);
+  const [showManualConfig, setShowManualConfig] = useState(false);
 
   // Test send state
   const [testPhone, setTestPhone] = useState("");
@@ -33,6 +38,11 @@ export function useWhatsAppSettings() {
   const updateMutation = useUpdateWhatsAppConfigMutation();
   const disconnectMutation = useDisconnectWhatsAppMutation();
   const testSendMutation = useTestSendWhatsAppMutation();
+  const quickConnectMutation = useQuickConnectWhatsAppMutation();
+  const embeddedSignupMutation = useEmbeddedSignupWhatsAppMutation();
+
+  const handleQuickConnect = () => quickConnectMutation.mutate();
+  const handleEmbeddedSignup = (p: WhatsAppEmbeddedSignupPayload) => embeddedSignupMutation.mutate(p);
 
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -74,6 +84,7 @@ export function useWhatsAppSettings() {
     if (e) e.preventDefault();
     if (!testPhone.trim()) return;
 
+    testSendMutation.reset();
     testSendMutation.mutate({
       to_phone: testPhone.trim(),
       use_template: useTemplate,
@@ -116,6 +127,14 @@ export function useWhatsAppSettings() {
     handleTestSend,
     isTesting: testSendMutation.isPending,
     testResult: testSendMutation.data,
+    testError: testSendMutation.error ? testSendMutation.error.message : null,
+    // Onboarding / Connection
+    appInfo,
+    handleQuickConnect,
+    handleEmbeddedSignup,
+    isConnecting: quickConnectMutation.isPending || embeddedSignupMutation.isPending,
+    showManualConfig,
+    setShowManualConfig,
     // Copy
     copiedField,
     handleCopy,

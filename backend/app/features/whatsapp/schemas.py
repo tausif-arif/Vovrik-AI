@@ -129,7 +129,6 @@ class WhatsAppTemplateRequest(BaseModel):
 class WhatsAppOutboundRequest(BaseModel):
     """Payload sent to POST https://graph.facebook.com/v20.0/{phone_number_id}/messages"""
     messaging_product: str = "whatsapp"
-    recipient_type: str = "individual"
     to: str = Field(..., description="Destination customer phone number")
     type: Literal["text", "template"] = "text"
     text: WhatsAppOutboundText | None = None
@@ -156,6 +155,8 @@ class WhatsAppTenantConfigResponse(BaseModel):
     is_enabled: bool = Field(default=True, description="Whether the AI agent actively replies on WhatsApp")
     phone_number_id: str | None = Field(default=None, description="Meta Phone Number ID")
     business_phone_number: str | None = Field(default=None, description="Display/human-readable business phone number")
+    verified_name: str | None = Field(default=None, description="Verified business name in Meta")
+    quality_rating: str | None = Field(default=None, description="Meta phone number quality rating (GREEN, YELLOW, RED)")
     has_access_token: bool = Field(default=False, description="Whether a valid Meta access token is saved")
     access_token_preview: str | None = Field(default=None, description="Masked token preview (e.g. EAAB...39f)")
     webhook_url: str = Field(..., description="Webhook callback URL to configure in Meta Developer Portal")
@@ -175,4 +176,21 @@ class WhatsAppAdminTestSendRequest(BaseModel):
     to_phone: str = Field(..., description="Destination recipient phone with country code")
     use_template: bool = Field(default=False, description="Send Meta's pre-approved hello_world template")
     message: str = Field(default="Hello from Smart Agent AI!", description="Custom text message if not template")
+
+
+class WhatsAppEmbeddedSignupRequest(BaseModel):
+    """Payload received from Meta Embedded Signup popup or callback."""
+    code: str | None = Field(default=None, description="OAuth authorization code from FB.login")
+    access_token: str | None = Field(default=None, description="Direct user access token if provided")
+    phone_number_id: str | None = Field(default=None, description="Registered Meta Phone Number ID")
+    waba_id: str | None = Field(default=None, description="WhatsApp Business Account ID")
+    business_phone_number: str | None = Field(default=None, description="Business display phone number")
+
+
+class WhatsAppMetaAppInfoResponse(BaseModel):
+    """Public Meta App ID and status for the frontend Embedded Signup button."""
+    app_id: str | None = Field(default=None, description="Meta App ID for FB.login Embedded Signup SDK")
+    has_platform_default: bool = Field(default=False, description="Whether platform default WhatsApp credentials exist")
+    platform_phone_number: str | None = Field(default=None, description="Platform default business phone number if any")
+
 

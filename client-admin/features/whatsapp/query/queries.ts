@@ -11,3 +11,11 @@ export function useWhatsAppConfigQuery() {
     queryFn: () => whatsappApi.getConfig(),
   });
 }
+
+export function useWhatsAppMetaAppInfoQuery() {
+  return useQuery({
+    queryKey: whatsappKeys.appInfo(),
+    queryFn: () => whatsappApi.getMetaAppInfo(),
+  });
+}
+

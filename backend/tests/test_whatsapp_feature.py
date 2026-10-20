@@ -166,6 +166,60 @@ async def test_whatsapp_webhook_http_endpoints(settings: Settings):
         assert "Invalid 'to_phone'" in resp_bad_phone.json()["detail"]
 
 
+@pytest.mark.asyncio
+async def test_send_whatsapp_message_template_construction(settings: Settings, monkeypatch):
+    """Verify send_whatsapp_message constructs Meta's exact template JSON payload."""
+    import httpx
+
+    captured_req = {}
+
+    class DummyClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, headers=None, json=None):
+            captured_req["url"] = url
+            captured_req["headers"] = headers
+            captured_req["json"] = json
+
+            class DummyResponse:
+                status_code = 200
+                text = '{"messages":[{"id":"wamid.123"}]}'
+
+                def json(self):
+                    return {"messages": [{"id": "wamid.123"}]}
+
+            return DummyResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient", lambda *args, **kwargs: DummyClient())
+
+    service = WhatsAppService(session=None, settings=settings)
+    success, error, data = await service.send_whatsapp_message(
+        phone_number_id="1226706330525350",
+        to_phone="919876543210",
+        template_name="hello_world",
+        access_token="test_meta_token_123",
+    )
+    assert success is True
+    assert error is None
+    assert captured_req["url"] == "https://graph.facebook.com/v20.0/1226706330525350/messages"
+    assert captured_req["headers"]["Authorization"] == "Bearer test_meta_token_123"
+    assert captured_req["json"] == {
+        "messaging_product": "whatsapp",
+        "to": "919876543210",
+        "type": "template",
+        "template": {
+            "name": "hello_world",
+            "language": {
+                "code": "en_US",
+            },
+        },
+    }
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_whatsapp_repository_conversation(db_session: AsyncSession, make_tenant):
@@ -207,3 +261,50 @@ async def test_whatsapp_repository_conversation(db_session: AsyncSession, make_t
     assert len(history) == 2
     assert history[0].content == "Where is my bib number?"
     assert history[1].content == "Your bib number is #402."
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_disconnect_state_isolated(settings: Settings, monkeypatch):
+    """Verify disconnecting tenant sets is_connected=False even if platform has default env."""
+    test_settings = settings.model_copy(update={
+        "meta_phone_number_id": "platform_default_phone_123",
+        "meta_access_token": "platform_default_token_456",
+    })
+
+    tenant_settings = {
+        "whatsapp": {
+            "is_connected": True,
+            "phone_number_id": "tenant_custom_1122",
+            "access_token": "tenant_custom_token",
+            "is_enabled": True,
+        }
+    }
+
+    class DummyTenant:
+        def __init__(self):
+            self.settings = dict(tenant_settings)
+
+    tenant_obj = DummyTenant()
+
+    class DummyRepo:
+        async def get_tenant_by_id(self, tid):
+            return tenant_obj
+
+    class DummySession:
+        async def flush(self):
+            pass
+
+    service = WhatsAppService(session=DummySession(), settings=test_settings)
+    service.repo = DummyRepo()
+
+    # 1. Connected state
+    cfg = await service.get_tenant_whatsapp_config(uuid.uuid4(), "http://localhost:8000")
+    assert cfg.is_connected is True
+    assert cfg.phone_number_id == "tenant_custom_1122"
+
+    # 2. Disconnect
+    await service.disconnect_tenant_whatsapp(uuid.uuid4())
+    cfg_after = await service.get_tenant_whatsapp_config(uuid.uuid4(), "http://localhost:8000")
+    assert cfg_after.is_connected is False
+    assert cfg_after.phone_number_id is None
+

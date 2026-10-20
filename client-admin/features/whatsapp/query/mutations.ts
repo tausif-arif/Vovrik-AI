@@ -6,8 +6,42 @@ import { whatsappKeys } from "./keys";
 import { toast } from "../../../shared/components/Toast";
 import {
   WhatsAppAdminTestSendPayload,
+  WhatsAppEmbeddedSignupPayload,
   WhatsAppTenantConfigUpdatePayload,
 } from "../types/whatsapp.types";
+
+export function useQuickConnectWhatsAppMutation(onSuccessCallback?: () => void) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => whatsappApi.quickConnect(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: whatsappKeys.config() });
+      toast.success("WhatsApp Connected!", "Your AI agent is now active on WhatsApp.");
+      if (onSuccessCallback) onSuccessCallback();
+    },
+    onError: (err: Error) => {
+      toast.error("Failed to connect WhatsApp", err.message);
+    },
+  });
+}
+
+export function useEmbeddedSignupWhatsAppMutation(onSuccessCallback?: () => void) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: WhatsAppEmbeddedSignupPayload) =>
+      whatsappApi.embeddedSignup(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: whatsappKeys.config() });
+      toast.success("WhatsApp Connected!", "Your Meta WhatsApp Business account is linked.");
+      if (onSuccessCallback) onSuccessCallback();
+    },
+    onError: (err: Error) => {
+      toast.error("Embedded Signup Failed", err.message);
+    },
+  });
+}
 
 export function useUpdateWhatsAppConfigMutation(onSuccessCallback?: () => void) {
   const queryClient = useQueryClient();
@@ -48,8 +82,8 @@ export function useTestSendWhatsAppMutation(onSuccessCallback?: () => void) {
       whatsappApi.testSend(payload),
     onSuccess: (data) => {
       toast.success(
-        "Test message delivered to Meta!",
-        `Sent to ${data.to} via WhatsApp.`
+        "Meta API Accepted Message",
+        `Queued by Meta for ${data.wa_id || data.to}`
       );
       if (onSuccessCallback) onSuccessCallback();
     },

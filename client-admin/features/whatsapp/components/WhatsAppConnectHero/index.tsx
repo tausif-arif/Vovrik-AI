@@ -1,0 +1,146 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { CheckCircle2, ChevronDown, ChevronUp, Loader2, MessageSquare, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import { WhatsAppEmbeddedSignupPayload, WhatsAppMetaAppInfo } from "../../types/whatsapp.types";
+
+interface WhatsAppConnectHeroProps {
+  appInfo?: WhatsAppMetaAppInfo;
+  isConnecting: boolean;
+  onQuickConnect: () => void;
+  onEmbeddedSignup: (payload: WhatsAppEmbeddedSignupPayload) => void;
+  showManualConfig: boolean;
+  setShowManualConfig: (val: boolean | ((prev: boolean) => boolean)) => void;
+}
+
+declare global {
+  interface Window {
+    fbAsyncInit?: () => void;
+    FB?: any;
+  }
+}
+
+export default function WhatsAppConnectHero({
+  appInfo,
+  isConnecting,
+  onQuickConnect,
+  onEmbeddedSignup,
+  showManualConfig,
+  setShowManualConfig,
+}: WhatsAppConnectHeroProps) {
+  const [sdkReady, setSdkReady] = useState(false);
+
+  useEffect(() => {
+    if (!appInfo?.app_id) return;
+    if (window.FB) {
+      setSdkReady(true);
+      return;
+    }
+    window.fbAsyncInit = function () {
+      window.FB.init({
+        appId: appInfo.app_id,
+        cookie: true,
+        xfbml: true,
+        version: "v20.0",
+      });
+      setSdkReady(true);
+    };
+    const script = document.createElement("script");
+    script.src = "https://connect.facebook.net/en_US/sdk.js";
+    script.async = true;
+    script.defer = true;
+    document.body.appendChild(script);
+  }, [appInfo?.app_id]);
+
+  const handleLaunchSignup = () => {
+    if (window.FB && appInfo?.app_id) {
+      window.FB.login(
+        (response: any) => {
+          if (response.authResponse?.code) {
+            onEmbeddedSignup({ code: response.authResponse.code });
+          } else if (response.authResponse?.accessToken) {
+            onEmbeddedSignup({ access_token: response.authResponse.accessToken });
+          }
+        },
+        {
+          scope: "whatsapp_business_management,whatsapp_business_messaging",
+          response_type: "code",
+          override_default_response_type: true,
+          extras: { setup: {} },
+        }
+      );
+    } else {
+      onQuickConnect();
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-hairline bg-canvas p-6 md:p-8 shadow-xs space-y-6">
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-hairline pb-6">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+            <Sparkles className="h-3 w-3 text-[#25D366]" />
+            Official Meta WhatsApp Integration
+          </div>
+          <h2 className="text-xl font-bold tracking-tight text-ink">Connect Your WhatsApp Account</h2>
+          <p className="text-xs text-body max-w-lg">
+            Let your AI assistant handle customer chats 24/7 on WhatsApp without entering complex API keys.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleLaunchSignup}
+          disabled={isConnecting}
+          className="flex items-center gap-2 rounded-lg bg-[#25D366] px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#20ba59] transition-all disabled:opacity-50 cursor-pointer shrink-0"
+        >
+          {isConnecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
+          <span>{isConnecting ? "Connecting..." : "Connect WhatsApp Account"}</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="rounded-lg border border-hairline bg-canvas-soft/60 p-4 space-y-1.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+            <Zap className="h-4 w-4 text-primary shrink-0" />
+            <span>Zero Technical Friction</span>
+          </div>
+          <p className="text-[11px] text-mute">
+            No developer tokens or webhook endpoints to configure. Connect in seconds.
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-hairline bg-canvas-soft/60 p-4 space-y-1.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+            <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>Official Cloud API</span>
+          </div>
+          <p className="text-[11px] text-mute">
+            Backed directly by Meta's enterprise infrastructure with end-to-end privacy.
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-hairline bg-canvas-soft/60 p-4 space-y-1.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+            <CheckCircle2 className="h-4 w-4 text-[#25D366] shrink-0" />
+            <span>24/7 Autonomous Agent</span>
+          </div>
+          <p className="text-[11px] text-mute">
+            Answers customer queries, provides recommendations, and captures qualified leads.
+          </p>
+        </div>
+      </div>
+
+      <div className="pt-2 flex items-center justify-between text-xs text-mute border-t border-hairline">
+        <span>Are you a developer who needs custom Meta app credentials?</span>
+        <button
+          type="button"
+          onClick={() => setShowManualConfig((prev) => !prev)}
+          className="flex items-center gap-1 font-semibold text-primary hover:underline cursor-pointer"
+        >
+          <span>{showManualConfig ? "Hide Manual Setup" : "Manual / Custom App Setup"}</span>
+          {showManualConfig ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+    </div>
+  );
+}

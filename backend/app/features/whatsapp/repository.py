@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.rls import set_tenant
+from app.db.rls import BYPASS_SETTING, clear_bypass_rls, set_bypass_rls, set_tenant
 from app.features.chat.models import Conversation, Message
 from app.features.tenants.models import Tenant
 from app.features.whatsapp.models import WHATSAPP_CHANNEL
@@ -35,30 +35,37 @@ class WhatsAppRepository:
         1. Tenant `settings->'whatsapp'->>'phone_number_id'` matching the incoming ID.
         2. Fallback to the first active tenant in development/single-tenant mode.
         """
-        # 1. Exact match in settings JSONB
-        stmt = (
-            select(Tenant)
-            .where(
-                Tenant.status == "active",
-                Tenant.deleted_at.is_(None),
-                Tenant.settings["whatsapp"]["phone_number_id"].as_string() == phone_number_id,
+        previous = await self.session.scalar(select(func.current_setting(BYPASS_SETTING, True)))
+        if previous != "on":
+            await set_bypass_rls(self.session)
+        try:
+            # 1. Exact match in settings JSONB
+            stmt = (
+                select(Tenant)
+                .where(
+                    Tenant.status == "active",
+                    Tenant.deleted_at.is_(None),
+                    Tenant.settings["whatsapp"]["phone_number_id"].as_string() == phone_number_id,
+                )
+                .limit(1)
             )
-            .limit(1)
-        )
-        result = await self.session.execute(stmt)
-        tenant = result.scalar_one_or_none()
-        if tenant is not None:
-            return tenant
+            result = await self.session.execute(stmt)
+            tenant = result.scalar_one_or_none()
+            if tenant is not None:
+                return tenant
 
-        # 2. Fallback to any active tenant (e.g. test app setup)
-        fallback_stmt = (
-            select(Tenant)
-            .where(Tenant.status == "active", Tenant.deleted_at.is_(None))
-            .order_by(Tenant.created_at.asc())
-            .limit(1)
-        )
-        fallback_result = await self.session.execute(fallback_stmt)
-        return fallback_result.scalar_one_or_none()
+            # 2. Fallback to any active tenant (e.g. test app setup)
+            fallback_stmt = (
+                select(Tenant)
+                .where(Tenant.status == "active", Tenant.deleted_at.is_(None))
+                .order_by(Tenant.created_at.asc())
+                .limit(1)
+            )
+            fallback_result = await self.session.execute(fallback_stmt)
+            return fallback_result.scalar_one_or_none()
+        finally:
+            if previous != "on":
+                await clear_bypass_rls(self.session)
 
     async def get_tenant_by_id(self, tenant_id: uuid.UUID) -> Tenant | None:
         """Fetch tenant by ID."""

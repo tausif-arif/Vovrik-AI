@@ -45,7 +45,7 @@ export default function SettingsPanel() {
             className="flex shrink-0 items-center gap-2 rounded-sm px-3 py-2 text-left text-xs font-semibold text-body transition-colors hover:bg-canvas-soft hover:text-ink data-[state=active]:bg-canvas-soft-2 data-[state=active]:text-ink cursor-pointer"
           >
             <Smartphone className="h-3.5 w-3.5 text-[#25D366]" />
-            <span>WhatsApp Channel</span>
+            <span>WhatsApp</span>
           </Tabs.Trigger>
         </Tabs.List>
 

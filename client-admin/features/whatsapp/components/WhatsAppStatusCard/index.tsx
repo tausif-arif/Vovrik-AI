@@ -32,10 +32,15 @@ export default function WhatsAppStatusCard({
             <Smartphone className="h-5 w-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-ink">
-                {config?.business_phone_number || (isConnected ? "WhatsApp Business Number" : "WhatsApp Cloud API")}
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold font-mono text-ink tracking-tight">
+                {config?.business_phone_number || (config?.phone_number_id ? `Phone ID: ${config.phone_number_id}` : "Connected WhatsApp")}
               </h3>
+              {config?.verified_name && (
+                <span className="rounded-md bg-canvas-soft px-2 py-0.5 text-[11px] font-medium text-mute">
+                  {config.verified_name}
+                </span>
+              )}
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                   isConnected
@@ -46,7 +51,7 @@ export default function WhatsAppStatusCard({
                 {isConnected ? (
                   <>
                     <CheckCircle2 className="h-3 w-3 text-[#25D366]" />
-                    Connected
+                    Active
                   </>
                 ) : (
                   <>
@@ -57,9 +62,11 @@ export default function WhatsAppStatusCard({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-body">
-              {isConnected
-                ? "Your Smart Agent AI is integrated with Meta WhatsApp Cloud API."
-                : "Connect your Meta WhatsApp Business number to start answering customers automatically."}
+              {isConnected && config?.business_phone_number
+                ? `Customers messaging ${config.business_phone_number} on WhatsApp receive instant AI replies.`
+                : isConnected
+                ? "Your AI agent is live and actively answering incoming customer inquiries."
+                : "Connect your WhatsApp number to start answering customers automatically."}
             </p>
           </div>
         </div>

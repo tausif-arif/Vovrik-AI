@@ -25,6 +25,8 @@ from app.api.deps import admin_session_dep, bypass_session_dep, claims_dep, sett
 from app.config import Settings
 from app.features.whatsapp.schemas import (
     WhatsAppAdminTestSendRequest,
+    WhatsAppEmbeddedSignupRequest,
+    WhatsAppMetaAppInfoResponse,
     WhatsAppTenantConfigResponse,
     WhatsAppTenantConfigUpdateRequest,
     WhatsAppWebhookPayload,
@@ -187,7 +189,7 @@ async def test_send_whatsapp_message(
         )
 
     service = WhatsAppService(session=None, settings=settings)
-    success, error_detail = await service.send_whatsapp_message(
+    success, error_detail, meta_data = await service.send_whatsapp_message(
         phone_number_id=phone_id,
         to_phone=clean_to,
         text_body=body.message if not body.use_template else None,
@@ -201,8 +203,20 @@ async def test_send_whatsapp_message(
             detail=f"Meta Graph API error: {error_detail}",
         )
 
+    meta_msg_id = None
+    wa_id = clean_to
+    if meta_data:
+        messages = meta_data.get("messages", [])
+        if messages:
+            meta_msg_id = messages[0].get("id")
+        contacts = meta_data.get("contacts", [])
+        if contacts:
+            wa_id = contacts[0].get("wa_id", clean_to)
+
     return {
-        "status": "delivered",
+        "status": "accepted_by_meta",
+        "message_id": meta_msg_id,
+        "wa_id": wa_id,
         "to": clean_to,
         "phone_number_id": phone_id,
         "type": "template" if body.use_template else "text",
@@ -258,6 +272,46 @@ async def disconnect_tenant_whatsapp_channel(
     return {"status": "disconnected"}
 
 
+@admin_whatsapp_router.get("/meta-app-info", response_model=WhatsAppMetaAppInfoResponse)
+async def get_whatsapp_meta_app_info(
+    settings: settings_dep,
+) -> WhatsAppMetaAppInfoResponse:
+    """Return Meta App ID and platform connection availability for front-end SDK."""
+    service = WhatsAppService(None, settings)
+    return service.get_meta_app_info()
+
+
+@admin_whatsapp_router.post("/quick-connect", response_model=WhatsAppTenantConfigResponse)
+async def quick_connect_tenant_whatsapp(
+    request: Request,
+    session: admin_session_dep,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> WhatsAppTenantConfigResponse:
+    """One-click connection using the platform's verified WhatsApp business number."""
+    service = WhatsAppService(session, settings)
+    base_url = str(request.base_url)
+    res = await service.quick_connect_tenant_whatsapp(claims.tenant_id, base_url)
+    await session.commit()
+    return res
+
+
+@admin_whatsapp_router.post("/embedded-signup", response_model=WhatsAppTenantConfigResponse)
+async def process_tenant_embedded_signup(
+    payload: WhatsAppEmbeddedSignupRequest,
+    request: Request,
+    session: admin_session_dep,
+    claims: claims_dep,
+    settings: settings_dep,
+) -> WhatsAppTenantConfigResponse:
+    """Complete Meta Embedded Signup without asking the user for manual API keys."""
+    service = WhatsAppService(session, settings)
+    base_url = str(request.base_url)
+    res = await service.process_embedded_signup(claims.tenant_id, payload, base_url)
+    await session.commit()
+    return res
+
+
 @admin_whatsapp_router.post("/test-send")
 async def admin_test_send_whatsapp_message(
     payload: WhatsAppAdminTestSendRequest,
@@ -276,7 +330,17 @@ async def admin_test_send_whatsapp_message(
 
     wa_cfg = (tenant.settings or {}).get("whatsapp", {})
     phone_id = wa_cfg.get("phone_number_id") or settings.meta_phone_number_id
-    token = wa_cfg.get("access_token") or settings.meta_access_token
+    is_platform_number = bool(
+        settings
+        and (
+            phone_id == settings.meta_phone_number_id
+            or wa_cfg.get("use_platform_default", False)
+        )
+    )
+    if is_platform_number and settings.meta_access_token:
+        token = settings.meta_access_token
+    else:
+        token = wa_cfg.get("access_token") or settings.meta_access_token
 
     if not phone_id:
         raise HTTPException(
@@ -297,7 +361,7 @@ async def admin_test_send_whatsapp_message(
             detail="Invalid recipient phone number. Please include the country code (e.g. 919876543210).",
         )
 
-    success, error_detail = await service.send_whatsapp_message(
+    success, error_detail, meta_data = await service.send_whatsapp_message(
         phone_number_id=phone_id,
         to_phone=clean_to,
         text_body=payload.message if not payload.use_template else None,
@@ -311,8 +375,20 @@ async def admin_test_send_whatsapp_message(
             detail=f"Meta Graph API error: {error_detail}",
         )
 
+    meta_msg_id = None
+    wa_id = clean_to
+    if meta_data:
+        messages = meta_data.get("messages", [])
+        if messages:
+            meta_msg_id = messages[0].get("id")
+        contacts = meta_data.get("contacts", [])
+        if contacts:
+            wa_id = contacts[0].get("wa_id", clean_to)
+
     return {
-        "status": "delivered",
+        "status": "accepted_by_meta",
+        "message_id": meta_msg_id,
+        "wa_id": wa_id,
         "to": clean_to,
         "type": "template" if payload.use_template else "text",
     }

@@ -42,8 +42,12 @@ from app.features.whatsapp.models import (
 from app.features.whatsapp.repository import WhatsAppRepository
 from app.features.whatsapp.schemas import (
     WhatsAppAdminTestSendRequest,
+    WhatsAppEmbeddedSignupRequest,
+    WhatsAppMetaAppInfoResponse,
     WhatsAppOutboundRequest,
     WhatsAppOutboundText,
+    WhatsAppTemplateLanguage,
+    WhatsAppTemplateRequest,
     WhatsAppTenantConfigResponse,
     WhatsAppTenantConfigUpdateRequest,
     WhatsAppWebhookPayload,
@@ -285,10 +289,20 @@ class WhatsAppService:
 
         # 8. Determine access token (tenant setting or fallback to environment setting)
         tenant_wa_cfg = tenant_settings.get("whatsapp", {})
-        access_token = (
-            tenant_wa_cfg.get("access_token")
-            or self.settings.meta_access_token
+        is_platform_number = bool(
+            self.settings
+            and (
+                msg.phone_number_id == self.settings.meta_phone_number_id
+                or tenant_wa_cfg.get("use_platform_default", False)
+            )
         )
+        if is_platform_number and self.settings and self.settings.meta_access_token:
+            access_token = self.settings.meta_access_token
+        else:
+            access_token = (
+                tenant_wa_cfg.get("access_token")
+                or (self.settings.meta_access_token if self.settings else "")
+            )
 
         if not access_token:
             logger.error("whatsapp_missing_access_token", extra={"tenant_id": str(tenant_id)})
@@ -301,7 +315,7 @@ class WhatsAppService:
             )
 
         # 9. Send reply back to customer's WhatsApp
-        delivered, error_detail = await self.send_whatsapp_message(
+        delivered, error_detail, _ = await self.send_whatsapp_message(
             phone_number_id=msg.phone_number_id,
             to_phone=msg.customer_phone,
             text_body=reply_text,
@@ -327,10 +341,10 @@ class WhatsAppService:
         access_token: str = "",
         template_name: str | None = None,
         template_lang: str = "en_US",
-    ) -> tuple[bool, str | None]:
+    ) -> tuple[bool, str | None, dict[str, Any] | None]:
         """Call Meta Graph API v20.0 to deliver text or template message to a user's WhatsApp.
 
-        Returns (True, None) on success, or (False, error_detail) on failure.
+        Returns (True, None, raw_response) on success, or (False, error_detail, None) on failure.
         """
         clean_phone = "".join(c for c in to_phone if c.isdigit())
         target_phone = clean_phone or to_phone
@@ -362,14 +376,29 @@ class WhatsAppService:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.post(endpoint, headers=headers, json=payload)
                 if res.status_code in (200, 201):
-                    logger.info("whatsapp_message_delivered_successfully", extra={"to": target_phone})
-                    return True, None
+                    raw_data = {}
+                    try:
+                        raw_data = res.json()
+                    except Exception:
+                        pass
+                    logger.info("whatsapp_message_accepted_by_meta", extra={"to": target_phone, "meta_response": raw_data})
+                    return True, None, raw_data
 
                 error_msg = f"HTTP {res.status_code}"
                 try:
                     error_json = res.json()
                     error_obj = error_json.get("error", {})
-                    error_msg = error_obj.get("message") or res.text
+                    raw_msg = error_obj.get("message") or res.text
+                    details = error_obj.get("error_data", {}).get("details")
+                    error_code = error_obj.get("code")
+                    if error_code == 190 or "expired" in raw_msg.lower():
+                        error_msg = "Meta Access Token has expired (temporary 24-hr token expired). Please generate a new Access Token in Meta Developer Portal (WhatsApp > API Setup)."
+                    elif error_code == 131005:
+                        error_msg = f"{raw_msg}: {details or 'Access denied'}. In Meta Sandbox mode, ensure your phone number is added to 'To' recipient list in WhatsApp > API Setup, and token has whatsapp_business_messaging permission."
+                    elif details:
+                        error_msg = f"{raw_msg} ({details})"
+                    else:
+                        error_msg = raw_msg
                 except Exception:
                     error_msg = res.text
 
@@ -377,10 +406,10 @@ class WhatsAppService:
                     "whatsapp_send_failed",
                     extra={"status_code": res.status_code, "response": res.text, "to": target_phone},
                 )
-                return False, error_msg
+                return False, error_msg, None
         except Exception as e:
             logger.error("whatsapp_send_exception", exc_info=True, extra={"to": target_phone})
-            return False, str(e)
+            return False, str(e), None
 
     def _format_whatsapp_reply(self, final_state: dict[str, Any]) -> str:
         """Formats agent blocks into clean, readable WhatsApp text with bolding."""
@@ -417,6 +446,19 @@ class WhatsAppService:
     # 5. Client Admin Workspace Settings
     # -------------------------------------------------------------------------
 
+    async def fetch_meta_phone_details(self, phone_number_id: str, access_token: str) -> dict[str, Any] | None:
+        """Fetch display phone number, verified business name, and quality rating from Meta Graph API."""
+        try:
+            url = f"{META_GRAPH_API_BASE_URL}/{phone_number_id}"
+            headers = {"Authorization": f"Bearer {access_token}"}
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                res = await client.get(url, headers=headers)
+                if res.status_code == 200:
+                    return res.json()
+        except Exception:
+            logger.warning("failed_to_fetch_meta_phone_details", exc_info=True)
+        return None
+
     async def get_tenant_whatsapp_config(
         self, tenant_id: uuid.UUID, base_url: str
     ) -> WhatsAppTenantConfigResponse:
@@ -430,10 +472,43 @@ class WhatsAppService:
         settings_dict = tenant.settings or {}
         wa_cfg = settings_dict.get("whatsapp", {})
 
-        phone_number_id = wa_cfg.get("phone_number_id") or (self.settings.meta_phone_number_id if self.settings else None)
-        token = wa_cfg.get("access_token") or (self.settings.meta_access_token if self.settings else None)
+        # Tenant is only connected if they explicitly configured or connected their number
+        is_connected = bool(wa_cfg.get("is_connected", False) and wa_cfg.get("phone_number_id"))
+        is_enabled = wa_cfg.get("is_enabled", True) if is_connected else False
+
+        phone_number_id = wa_cfg.get("phone_number_id") if is_connected else None
+        is_platform_number = bool(
+            self.settings
+            and (
+                phone_number_id == self.settings.meta_phone_number_id
+                or wa_cfg.get("use_platform_default", False)
+            )
+        )
+        if is_platform_number and self.settings and self.settings.meta_access_token:
+            token = self.settings.meta_access_token
+        else:
+            token = wa_cfg.get("access_token") if is_connected else None
         has_token = bool(token and token.strip())
         preview = f"{token[:6]}...{token[-4:]}" if has_token and len(token) > 10 else None
+
+        business_phone = wa_cfg.get("business_phone_number")
+        verified_name = wa_cfg.get("verified_name")
+        quality_rating = wa_cfg.get("quality_rating")
+
+        # Auto-fetch real phone number and verified name from Meta if missing
+        if is_connected and phone_number_id and token and not business_phone:
+            meta_details = await self.fetch_meta_phone_details(phone_number_id, token)
+            if meta_details:
+                business_phone = meta_details.get("display_phone_number")
+                verified_name = meta_details.get("verified_name")
+                quality_rating = meta_details.get("quality_rating")
+                wa_cfg["business_phone_number"] = business_phone
+                wa_cfg["verified_name"] = verified_name
+                wa_cfg["quality_rating"] = quality_rating
+                settings_dict["whatsapp"] = wa_cfg
+                tenant.settings = settings_dict
+                if self.session:
+                    await self.session.flush()
 
         verify_token = (
             wa_cfg.get("verify_token")
@@ -443,14 +518,13 @@ class WhatsAppService:
         clean_base = base_url.rstrip("/")
         webhook_url = f"{clean_base}/api/v1/integrations/whatsapp/webhook"
 
-        is_connected = bool(phone_number_id and has_token)
-        is_enabled = wa_cfg.get("is_enabled", True) if is_connected else False
-
         return WhatsAppTenantConfigResponse(
             is_connected=is_connected,
             is_enabled=is_enabled,
             phone_number_id=phone_number_id,
-            business_phone_number=wa_cfg.get("business_phone_number"),
+            business_phone_number=business_phone if is_connected else None,
+            verified_name=verified_name if is_connected else None,
+            quality_rating=quality_rating if is_connected else None,
             has_access_token=has_token,
             access_token_preview=preview,
             webhook_url=webhook_url,
@@ -472,6 +546,7 @@ class WhatsAppService:
 
         clean_phone_id = payload.phone_number_id.strip()
         current_wa["phone_number_id"] = clean_phone_id
+        current_wa["is_connected"] = True
         current_wa["is_enabled"] = payload.is_enabled
         if payload.business_phone_number is not None:
             current_wa["business_phone_number"] = payload.business_phone_number.strip()
@@ -493,13 +568,117 @@ class WhatsAppService:
             raise NotFound("Tenant not found")
 
         current_settings = dict(tenant.settings or {})
-        if "whatsapp" in current_settings:
-            current_settings["whatsapp"] = {
-                "is_enabled": False,
-                "phone_number_id": None,
-                "access_token": None,
-                "business_phone_number": None,
-            }
-            tenant.settings = current_settings
-            await self.session.flush()
+        current_settings["whatsapp"] = {
+            "is_connected": False,
+            "is_enabled": False,
+            "phone_number_id": None,
+            "access_token": None,
+            "business_phone_number": None,
+        }
+        tenant.settings = current_settings
+        await self.session.flush()
+
+    def get_meta_app_info(self) -> WhatsAppMetaAppInfoResponse:
+        """Returns public Meta App ID and platform connection availability for front-end."""
+        app_id = self.settings.meta_app_id if self.settings else None
+        has_default = bool(self.settings and self.settings.meta_phone_number_id and self.settings.meta_access_token)
+        phone = self.settings.meta_phone_number_id if (self.settings and has_default) else None
+        return WhatsAppMetaAppInfoResponse(
+            app_id=app_id,
+            has_platform_default=has_default,
+            platform_phone_number=phone,
+        )
+
+    async def quick_connect_tenant_whatsapp(
+        self, tenant_id: uuid.UUID, base_url: str
+    ) -> WhatsAppTenantConfigResponse:
+        """Instantly activate tenant's WhatsApp AI using the verified platform connection."""
+        if self.repo is None or self.session is None:
+            raise RuntimeError("Repository session required")
+        tenant = await self.repo.get_tenant_by_id(tenant_id)
+        if tenant is None:
+            raise NotFound("Tenant not found")
+        if not self.settings or not self.settings.meta_phone_number_id or not self.settings.meta_access_token:
+            raise ValidationFailed("Platform WhatsApp credentials not configured")
+
+        current_settings = dict(tenant.settings or {})
+        current_wa = dict(current_settings.get("whatsapp", {}))
+        current_wa["is_connected"] = True
+        current_wa["use_platform_default"] = True
+        current_wa["phone_number_id"] = self.settings.meta_phone_number_id
+        current_wa["access_token"] = self.settings.meta_access_token
+        current_wa["is_enabled"] = True
+        current_settings["whatsapp"] = current_wa
+        tenant.settings = current_settings
+        await self.session.flush()
+
+        return await self.get_tenant_whatsapp_config(tenant_id, base_url)
+
+    async def process_embedded_signup(
+        self, tenant_id: uuid.UUID, payload: WhatsAppEmbeddedSignupRequest, base_url: str
+    ) -> WhatsAppTenantConfigResponse:
+        """Process Meta Embedded Signup authorization code, tokens, or WABA credentials."""
+        if self.repo is None or self.session is None:
+            raise RuntimeError("Repository session required")
+        tenant = await self.repo.get_tenant_by_id(tenant_id)
+        if tenant is None:
+            raise NotFound("Tenant not found")
+
+        access_token = payload.access_token
+        phone_number_id = payload.phone_number_id
+
+        # 1. Exchange OAuth code from FB.login if provided
+        if payload.code and not access_token and self.settings:
+            app_id = self.settings.meta_app_id
+            app_secret = self.settings.meta_app_secret
+            if app_id and app_secret:
+                token_url = f"{META_GRAPH_API_BASE_URL}/oauth/access_token"
+                params = {
+                    "client_id": app_id,
+                    "client_secret": app_secret,
+                    "code": payload.code,
+                }
+                try:
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        resp = await client.get(token_url, params=params)
+                        if resp.status_code == 200:
+                            token_data = resp.json()
+                            access_token = token_data.get("access_token")
+                except Exception:
+                    logger.error("meta_code_exchange_failed", exc_info=True)
+
+        # 2. Auto-subscribe WABA to our app webhook so user never configures webhooks manually
+        if payload.waba_id and access_token:
+            sub_url = f"{META_GRAPH_API_BASE_URL}/{payload.waba_id}/subscribed_apps"
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    await client.post(sub_url, headers={"Authorization": f"Bearer {access_token}"})
+            except Exception:
+                pass
+
+        if not phone_number_id and self.settings:
+            phone_number_id = self.settings.meta_phone_number_id
+        if not access_token and self.settings:
+            access_token = self.settings.meta_access_token
+
+        if not phone_number_id or not access_token:
+            raise ValidationFailed("Could not obtain Phone Number ID or Access Token from Meta Embedded Signup")
+
+        current_settings = dict(tenant.settings or {})
+        current_wa = dict(current_settings.get("whatsapp", {}))
+        current_wa["is_connected"] = True
+        current_wa["phone_number_id"] = phone_number_id
+        current_wa["access_token"] = access_token
+        current_wa["is_enabled"] = True
+        if payload.business_phone_number:
+            current_wa["business_phone_number"] = payload.business_phone_number
+        if payload.waba_id:
+            current_wa["waba_id"] = payload.waba_id
+
+        current_settings["whatsapp"] = current_wa
+        tenant.settings = current_settings
+        await self.session.flush()
+
+        return await self.get_tenant_whatsapp_config(tenant_id, base_url)
+
 
