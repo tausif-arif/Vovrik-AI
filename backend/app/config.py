@@ -132,6 +132,7 @@ class Settings(BaseSettings):
     # --- meta whatsapp -----------------------------------------------------
     meta_app_id: str | None = None
     meta_app_secret: str | None = None
+    meta_config_id: str | None = None
     meta_phone_number_id: str | None = None
     meta_access_token: str | None = None
     meta_verify_token: str | None = "smart_agent_verify_token_2026"

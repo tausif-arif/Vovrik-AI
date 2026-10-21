@@ -586,10 +586,12 @@ class WhatsAppService:
     def get_meta_app_info(self) -> WhatsAppMetaAppInfoResponse:
         """Returns public Meta App ID and platform connection availability for front-end."""
         app_id = self.settings.meta_app_id if self.settings else None
+        config_id = self.settings.meta_config_id if self.settings else None
         has_default = bool(self.settings and self.settings.meta_phone_number_id and self.settings.meta_access_token)
         phone = self.settings.meta_phone_number_id if (self.settings and has_default) else None
         return WhatsAppMetaAppInfoResponse(
             app_id=app_id,
+            config_id=config_id,
             has_platform_default=has_default,
             platform_phone_number=phone,
         )

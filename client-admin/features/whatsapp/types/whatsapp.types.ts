@@ -34,6 +34,7 @@ export interface WhatsAppAdminTestSendResult {
 
 export interface WhatsAppMetaAppInfo {
   app_id: string | null;
+  config_id?: string | null;
   has_platform_default: boolean;
   platform_phone_number: string | null;
 }

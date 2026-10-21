@@ -190,6 +190,7 @@ class WhatsAppEmbeddedSignupRequest(BaseModel):
 class WhatsAppMetaAppInfoResponse(BaseModel):
     """Public Meta App ID and status for the frontend Embedded Signup button."""
     app_id: str | None = Field(default=None, description="Meta App ID for FB.login Embedded Signup SDK")
+    config_id: str | None = Field(default=None, description="Configuration ID for WhatsApp Embedded Signup")
     has_platform_default: bool = Field(default=False, description="Whether platform default WhatsApp credentials exist")
     platform_phone_number: str | None = Field(default=None, description="Platform default business phone number if any")
 

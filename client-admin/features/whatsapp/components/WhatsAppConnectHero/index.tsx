@@ -49,26 +49,32 @@ export default function WhatsAppConnectHero({
     script.src = "https://connect.facebook.net/en_US/sdk.js";
     script.async = true;
     script.defer = true;
-    document.body.appendChild(script);
-  }, [appInfo?.app_id]);
+    const onMessage = (e: MessageEvent) => {
+      if (!e.origin.includes("facebook.com")) return;
+      try {
+        const d = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+        if (d?.type === "WA_EMBEDDED_SIGNUP" && d?.data) {
+          onEmbeddedSignup({ phone_number_id: d.data.phone_number_id, waba_id: d.data.waba_id });
+        }
+      } catch {}
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [appInfo?.app_id, onEmbeddedSignup]);
 
   const handleLaunchSignup = () => {
     if (window.FB && appInfo?.app_id) {
-      window.FB.login(
-        (response: any) => {
-          if (response.authResponse?.code) {
-            onEmbeddedSignup({ code: response.authResponse.code });
-          } else if (response.authResponse?.accessToken) {
-            onEmbeddedSignup({ access_token: response.authResponse.accessToken });
-          }
-        },
-        {
-          scope: "whatsapp_business_management,whatsapp_business_messaging",
-          response_type: "code",
-          override_default_response_type: true,
-          extras: { setup: {} },
-        }
-      );
+      const opts: any = {
+        scope: "whatsapp_business_management,whatsapp_business_messaging",
+        response_type: "code",
+        override_default_response_type: true,
+        extras: { setup: {} },
+      };
+      if (appInfo?.config_id) opts.config_id = appInfo.config_id;
+      window.FB.login((res: any) => {
+        if (res.authResponse?.code) onEmbeddedSignup({ code: res.authResponse.code });
+        else if (res.authResponse?.accessToken) onEmbeddedSignup({ access_token: res.authResponse.accessToken });
+      }, opts);
     } else {
       onQuickConnect();
     }
