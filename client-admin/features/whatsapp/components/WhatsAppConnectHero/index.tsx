@@ -87,47 +87,44 @@ export default function WhatsAppConnectHero({
             Let your AI assistant handle customer chats 24/7 on WhatsApp without entering complex API keys.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleLaunchSignup}
-          disabled={isConnecting}
-          className="flex items-center gap-2 rounded-lg bg-[#25D366] px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#20ba59] transition-all disabled:opacity-50 cursor-pointer shrink-0"
-        >
-          {isConnecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
-          <span>{isConnecting ? "Connecting..." : "Connect WhatsApp Account"}</span>
-        </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+          {appInfo?.has_platform_default && (
+            <button
+              type="button"
+              onClick={onQuickConnect}
+              disabled={isConnecting}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-hairline bg-canvas-soft px-3.5 py-2 text-xs font-semibold text-ink hover:bg-canvas transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-500" />
+              <span>Use Demo Sandbox</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleLaunchSignup}
+            disabled={isConnecting}
+            className="flex items-center justify-center gap-2 rounded-lg bg-[#25D366] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#20ba59] transition-all disabled:opacity-50 cursor-pointer"
+          >
+            {isConnecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MessageSquare className="h-3.5 w-3.5" />}
+            <span>Connect Official Account</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-lg border border-hairline bg-canvas-soft/60 p-4 space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-            <Zap className="h-4 w-4 text-primary shrink-0" />
-            <span>Zero Technical Friction</span>
+        {[
+          { icon: Zap, color: "text-primary", title: "Zero Technical Friction", desc: "No developer tokens or webhook endpoints to configure. Connect in seconds." },
+          { icon: ShieldCheck, color: "text-emerald-600", title: "Official Cloud API", desc: "Backed directly by Meta's enterprise infrastructure with end-to-end privacy." },
+          { icon: CheckCircle2, color: "text-[#25D366]", title: "24/7 Autonomous Agent", desc: "Answers customer queries, provides recommendations, and captures qualified leads." },
+        ].map((item, i) => (
+          <div key={i} className="rounded-lg border border-hairline bg-canvas-soft/60 p-4 space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+              <item.icon className={`h-4 w-4 shrink-0 ${item.color}`} />
+              <span>{item.title}</span>
+            </div>
+            <p className="text-[11px] text-mute">{item.desc}</p>
           </div>
-          <p className="text-[11px] text-mute">
-            No developer tokens or webhook endpoints to configure. Connect in seconds.
-          </p>
-        </div>
-
-        <div className="rounded-lg border border-hairline bg-canvas-soft/60 p-4 space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-            <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span>Official Cloud API</span>
-          </div>
-          <p className="text-[11px] text-mute">
-            Backed directly by Meta's enterprise infrastructure with end-to-end privacy.
-          </p>
-        </div>
-
-        <div className="rounded-lg border border-hairline bg-canvas-soft/60 p-4 space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-            <CheckCircle2 className="h-4 w-4 text-[#25D366] shrink-0" />
-            <span>24/7 Autonomous Agent</span>
-          </div>
-          <p className="text-[11px] text-mute">
-            Answers customer queries, provides recommendations, and captures qualified leads.
-          </p>
-        </div>
+        ))}
       </div>
 
       <div className="pt-2 flex items-center justify-between text-xs text-mute border-t border-hairline">

@@ -81,6 +81,7 @@ class WhatsAppRepository:
         tenant_id: uuid.UUID,
         customer_phone: str,
         customer_name: str | None = None,
+        vertical_pack_slug: str | None = None,
     ) -> Conversation:
         """Get existing or create a new persistent conversation for this WhatsApp user."""
         await set_tenant(self.session, str(tenant_id))
@@ -101,11 +102,18 @@ class WhatsAppRepository:
             conversation.last_activity_at = datetime.now(UTC)
             return conversation
 
+        # Resolve vertical pack slug if not provided
+        v_pack = vertical_pack_slug
+        if not v_pack:
+            tenant = await self.get_tenant_by_id(tenant_id)
+            v_pack = tenant.vertical_pack_slug if tenant else "b2b-distribution"
+
         # Create new conversation for this phone number
         conversation = Conversation(
             tenant_id=tenant_id,
             session_id=session_id,
             channel=WHATSAPP_CHANNEL,
+            vertical_pack_slug=v_pack or "b2b-distribution",
             state={
                 "customer_phone": customer_phone,
                 "customer_name": customer_name,

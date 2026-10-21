@@ -78,8 +78,8 @@ class WhatsAppValue(BaseModel):
     """Inner payload inside a change event."""
     model_config = ConfigDict(extra="ignore")
 
-    messaging_product: str = "whatsapp"
-    metadata: WhatsAppMetadata
+    messaging_product: str | None = "whatsapp"
+    metadata: WhatsAppMetadata | None = None
     contacts: list[WhatsAppContact] = Field(default_factory=list)
     messages: list[WhatsAppMessageItem] = Field(default_factory=list)
     statuses: list[WhatsAppStatusItem] = Field(default_factory=list)

@@ -71,10 +71,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   const switchTenant = async (tenantId: string) => {
     try {
-      await fetchApi("/auth/switch", {
+      const data = await fetchApi("/auth/switch", {
         method: "POST",
         body: JSON.stringify({ tenant_id: tenantId }),
       });
+      if (data?.access_token && data?.user) {
+        useSession.getState().setSession(data.user, data.access_token);
+        localStorage.setItem("sa_access_token", data.access_token);
+      }
       setIsDropdownOpen(false);
       window.location.href = "/dashboard/home";
     } catch (err) {

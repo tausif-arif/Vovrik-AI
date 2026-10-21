@@ -14,8 +14,14 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [{ source: "/v1/:path*", destination: `${backendUrl}/v1/:path*` }];
   },
-  // Allow the user to test from another device on their local network
-  allowedDevOrigins: ["192.168.29.234", "localhost:3000"],
+  // Allow local network and wildcard tunnels in development
+  allowedDevOrigins: [
+    "192.168.29.234",
+    "localhost:3000",
+    "*.ngrok-free.app",
+    "*.ngrok.app",
+    "*.ngrok.io",
+  ],
 };
 
 export default nextConfig;
