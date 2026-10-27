@@ -122,19 +122,19 @@ CONVERSATION HISTORY (most recent last):
 {history}
 
 CRITICAL RULES:
-1. If the agent's last question asked for a specific slot (e.g. "how many days?") and the user's
-   reply is a short answer ("4days", "4 din", "tin din", "four"), set:
+1. If the agent's last question asked for a specific slot and the user's
+   reply is a direct or short answer (e.g. "4", "tomorrow", "consultation", "5 units"):
    - intent.primary_intent = "slot_fill"
    - intent.slot_values = {{ "{last_slot_asked or 'the_slot'}": <parsed value> }}
    - needs_tools = false
    - missing_info = []
 
-2. If the user tapped or typed a task trigger ("Plan my visit", "Find a place to stay"):
+2. If the user selected or typed a task action/trigger (e.g. "Book an appointment", "Request a quote", "Plan my visit"):
    - intent.primary_intent = "task_trigger"
-   - intent.triggered_task = the matching task id ("plan_visit", "find_stay", …)
+   - intent.triggered_task = the matching task id
    - needs_tools = false
 
-3. If the user says "more adventure", "slower pace", "cheaper", "the second one":
+3. If the user asks to refine or adjust previous options (e.g. "cheaper", "more options", "different date", "the second one"):
    - intent.primary_intent = "refine"
    - intent.refinement_instruction = their instruction in plain English
    - needs_tools = false
@@ -145,8 +145,9 @@ CRITICAL RULES:
 5. Reply language detection: detect whether the user is writing in English, Hindi, or
    Hinglish (Hindi+English mix). Set language = "en" | "hi" | "hinglish".
 
-6. For slot_fill, parse numbers from words: "tin din" → 3, "4days" → 4, "do hafte" → 14.
-   Normalise multi-select interests: "nature aur culture" → ["nature", "culture"].
+6. For slot_fill, parse values accurately:
+   - numbers/quantities: "4days" → 4, "tin din" → 3, "10 tonnes" → 10
+   - lists/multi-select: parse selected options as list of strings
 
 JSON schema to match:
 {schema_json}
@@ -487,12 +488,25 @@ async def respond_node(state: AgentState, config: RunnableConfig) -> dict:
         )
 
     task_instruction = ""
-    if active_task == "plan_visit" and _all_required_filled(active_task, slot_state, tenant_config):
-        days = slot_state.get("days", 3)
-        interests = slot_state.get("interests", [])
-        task_instruction = f"""
-The user wants a {days}-day visit plan focused on: {', '.join(interests) if isinstance(interests, list) else interests}.
-Build a day-by-day itinerary using ONLY items from the CATALOG ITEMS list above.
+    if active_task and _all_required_filled(active_task, slot_state, tenant_config):
+        task_flows = get_task_flows(tenant_config)
+        task_def = task_flows.get(active_task, {})
+        task_name = task_def.get("display_name", active_task.replace("_", " ").title())
+        result_type = task_def.get("result_type", "summary")
+        refinement_chips = [
+            c["label"] if isinstance(c, dict) else str(c)
+            for c in task_def.get("refinement_chips", [])
+        ]
+        slots_collected = "\n".join(f"- {k}: {v}" for k, v in slot_state.items())
+        biz_name = tenant_config.get("business_name", "our business")
+
+        if result_type == "itinerary":
+            days = slot_state.get("days", 3)
+            task_instruction = f"""
+The user has completed the '{task_name}' request for {biz_name}.
+Details collected from user:
+{slots_collected}
+Build a {days}-day plan using ONLY items from the CATALOG ITEMS list above if available.
 For each catalog item you include, use its exact "id" field.
 Format your response as JSON with this structure:
 {{
@@ -506,10 +520,22 @@ Format your response as JSON with this structure:
       ]
     }}
   ],
-  "refinement_chips": ["More adventure", "Slower pace", "Add a stay"]
+  "refinement_chips": {json.dumps(refinement_chips or ["More options", "Adjust pace", "Contact us"])}
 }}
-If you do not have enough catalog items for all days, be honest about what is available and
-suggest contacting us for more options. NEVER invent item names or IDs not in the list.
+If you do not have enough catalog items for all days, suggest contacting us for more options. NEVER invent item names or IDs not in the list.
+"""
+        else:
+            # Universal for ANY business in the world (e-commerce, clinic, SaaS, manufacturing, services)
+            task_instruction = f"""
+The user has completed their request for '{task_name}'.
+Information collected from the user:
+{slots_collected}
+
+Format your response as JSON:
+{{
+  "prose": "A natural, helpful response confirming their request for {task_name}, summarizing the details they provided, and explaining what happens next.",
+  "chips": {json.dumps(refinement_chips or ["Contact team", "Ask another question"])}
+}}
 """
     elif catalog_items:
         task_instruction = """

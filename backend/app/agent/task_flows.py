@@ -43,11 +43,13 @@ SLOT_DATE_RANGE = "date_range"
 # Default task flow pack — tourism vertical
 # ---------------------------------------------------------------------------
 
-TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
+# ---------------------------------------------------------------------------
+# Built-in Task Flow Templates (Reusable Starter Presets)
+# ---------------------------------------------------------------------------
+
+BUILTIN_TASK_TEMPLATES: dict[str, dict[str, Any]] = {
     # ------------------------------------------------------------------
-    # plan_visit
-    # The flagship task.  Required slots gate the result; optional slots
-    # are offered as refinement chips after the itinerary is shown.
+    # plan_visit (Tourism / Travel template)
     # ------------------------------------------------------------------
     "plan_visit": {
         "display_name": "Plan my visit",
@@ -59,10 +61,7 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
             "interests": {
                 "type": SLOT_MULTI_SELECT,
                 "display_name": "What interests you?",
-                "question": (
-                    "What kind of experiences are you looking for? "
-                    "Pick as many as you like 👇"
-                ),
+                "question": "What kind of experiences are you looking for? Pick as many as you like 👇",
                 "chip_options": [
                     "Nature & wildlife",
                     "Culture & heritage",
@@ -78,7 +77,7 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
             "days": {
                 "type": SLOT_NUMBER,
                 "display_name": "How many days?",
-                "question": "How many days are you planning to spend in Namsai?",
+                "question": "How many days are you planning for your visit?",
                 "widget": "stepper",
                 "min": 1,
                 "max": 14,
@@ -87,10 +86,7 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
             "dates": {
                 "type": SLOT_DATE_RANGE,
                 "display_name": "When are you visiting?",
-                "question": (
-                    "Do you have specific dates in mind? "
-                    "(Helps me check if any festivals or events are on.)"
-                ),
+                "question": "Do you have specific dates in mind? (Helps check seasonal availability)",
                 "optional": True,
             },
             "group": {
@@ -104,9 +100,9 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
                 "display_name": "Budget range",
                 "question": "What is your daily budget range per person?",
                 "chip_options": [
-                    "Budget (under ₹1,000/day)",
-                    "Mid-range (₹1,000–3,000/day)",
-                    "Comfortable (₹3,000+/day)",
+                    "Budget",
+                    "Mid-range",
+                    "Comfortable",
                 ],
                 "optional": True,
             },
@@ -120,7 +116,7 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
     },
 
     # ------------------------------------------------------------------
-    # find_stay
+    # find_stay (Accommodation template)
     # ------------------------------------------------------------------
     "find_stay": {
         "display_name": "Find a place to stay",
@@ -139,16 +135,16 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
                 "display_name": "Budget per night",
                 "question": "What is your budget per night?",
                 "chip_options": [
-                    "Budget (under ₹1,000)",
-                    "Mid-range (₹1,000–3,000)",
-                    "Premium (₹3,000+)",
+                    "Budget",
+                    "Mid-range",
+                    "Premium",
                 ],
                 "optional": True,
             },
             "group": {
                 "type": SLOT_TEXT,
                 "display_name": "Travelling with?",
-                "question": "Who is joining you? (solo, couple, family with kids, senior travellers?)",
+                "question": "Who is joining you? (solo, couple, family, senior travellers?)",
                 "optional": True,
             },
             "vibe": {
@@ -156,11 +152,9 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
                 "display_name": "Preferences",
                 "question": "Any specific preferences?",
                 "chip_options": [
-                    "Near Golden Pagoda",
-                    "Riverside",
-                    "Pure vegetarian",
-                    "Eco / nature",
-                    "Senior-friendly",
+                    "Central location",
+                    "Quiet / scenic",
+                    "Family-friendly",
                 ],
                 "optional": True,
             },
@@ -173,11 +167,11 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
     },
 
     # ------------------------------------------------------------------
-    # book_appointment  (clinic / doctor vertical template)
+    # book_appointment (Clinic / Doctor / Salon / Consultation template)
     # ------------------------------------------------------------------
     "book_appointment": {
         "display_name": "Book an appointment",
-        "trigger_chips": ["appointment", "Book an appointment", "see a doctor", "book"],
+        "trigger_chips": ["appointment", "Book an appointment", "see a doctor", "book appointment", "consultation"],
         "required_slots": ["service", "dates"],
         "optional_slots": ["notes"],
         "result_type": "contact_actions",
@@ -185,8 +179,8 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
             "service": {
                 "type": SLOT_SINGLE_SELECT,
                 "display_name": "What do you need?",
-                "question": "What would you like an appointment for?",
-                "chip_options": [],  # populated from tenant config
+                "question": "What service or doctor would you like an appointment for?",
+                "chip_options": [],
             },
             "dates": {
                 "type": SLOT_DATE_RANGE,
@@ -196,19 +190,22 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
             "notes": {
                 "type": SLOT_TEXT,
                 "display_name": "Anything else?",
-                "question": "Anything else the team should know before your visit?",
+                "question": "Anything else our team should know before your appointment?",
                 "optional": True,
             },
         },
-        "refinement_chips": [],
+        "refinement_chips": [
+            {"id": "reschedule", "label": "Reschedule"},
+            {"id": "contact_team", "label": "Contact us"},
+        ],
     },
 
     # ------------------------------------------------------------------
-    # request_quote  (B2B / steel / manufacturing vertical template)
+    # request_quote (B2B / Wholesale / Manufacturing / Custom order)
     # ------------------------------------------------------------------
     "request_quote": {
         "display_name": "Request a quote",
-        "trigger_chips": ["quote", "Request a quote", "pricing", "bulk order"],
+        "trigger_chips": ["quote", "Request a quote", "pricing", "bulk order", "get quote"],
         "required_slots": ["product", "quantity"],
         "optional_slots": ["delivery_date", "notes"],
         "result_type": "contact_actions",
@@ -216,13 +213,13 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
             "product": {
                 "type": SLOT_SINGLE_SELECT,
                 "display_name": "Product",
-                "question": "Which product are you interested in?",
-                "chip_options": [],  # populated from tenant config
+                "question": "Which product or material are you interested in?",
+                "chip_options": [],
             },
             "quantity": {
                 "type": SLOT_NUMBER,
                 "display_name": "Quantity",
-                "question": "What quantity do you need? (units or tonnes)",
+                "question": "What quantity do you need?",
                 "widget": "stepper",
                 "min": 1,
                 "max": 10000,
@@ -237,29 +234,61 @@ TOURISM_TASK_FLOWS: dict[str, dict[str, Any]] = {
             "notes": {
                 "type": SLOT_TEXT,
                 "display_name": "Specifications",
-                "question": "Any specific grade, finish, or delivery requirements?",
+                "question": "Any specific specifications, grades, or requirements?",
                 "optional": True,
             },
         },
-        "refinement_chips": [],
+        "refinement_chips": [
+            {"id": "another_quote", "label": "Request another item"},
+            {"id": "contact_sales", "label": "Speak with sales"},
+        ],
     },
 }
 
+# Alias for backward compatibility with existing tests
+TOURISM_TASK_FLOWS = BUILTIN_TASK_TEMPLATES
+
 
 def get_task_flows(tenant_settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Return the merged task flow config for a tenant.
+    """Return the task flow configurations for a tenant.
 
-    Starts from the pack defaults above; a tenant can override individual slot
-    attributes (e.g. swap chip_options) by adding a ``task_flows`` key to their
-    settings JSONB.  The merge is shallow-per-slot: every key the tenant provides
-    for a slot replaces only that key, leaving the rest from the pack default.
+    Hierarchy:
+    1. Tenant explicit flows: If tenant has defined custom task flows in their
+       settings (JSONB ``task_flows``), those are loaded directly.
+    2. Tenant vertical template: If tenant specifies a template pack (e.g.
+       "tourism", "clinic", "b2b"), the corresponding template flows are loaded.
+    3. Default baseline: If settings are empty (e.g. test fixtures), built-in
+       starter templates are returned.
     """
-    base = {k: _deep_copy(v) for k, v in TOURISM_TASK_FLOWS.items()}
-    overrides: dict[str, Any] = tenant_settings.get("task_flows") or {}
+    custom_flows: dict[str, Any] = tenant_settings.get("task_flows") or {}
+    vertical = (
+        tenant_settings.get("vertical_pack_slug")
+        or tenant_settings.get("vertical_pack")
+        or tenant_settings.get("business_type")
+        or ""
+    ).strip().lower()
 
-    for task_id, task_override in overrides.items():
+    if any(t in vertical for t in ("tourism", "travel", "hospitality")):
+        base = {
+            "plan_visit": _deep_copy(BUILTIN_TASK_TEMPLATES["plan_visit"]),
+            "find_stay": _deep_copy(BUILTIN_TASK_TEMPLATES["find_stay"]),
+        }
+    elif any(t in vertical for t in ("clinic", "doctor", "health", "salon")):
+        base = {
+            "book_appointment": _deep_copy(BUILTIN_TASK_TEMPLATES["book_appointment"]),
+        }
+    elif any(t in vertical for t in ("b2b", "manufacturing", "steel", "wholesale", "ecommerce")):
+        base = {
+            "request_quote": _deep_copy(BUILTIN_TASK_TEMPLATES["request_quote"]),
+        }
+    else:
+        # Default starter templates (for test suite or unconfigured tenants)
+        base = {k: _deep_copy(v) for k, v in BUILTIN_TASK_TEMPLATES.items()}
+
+    # Merge any tenant overrides or custom tasks
+    for task_id, task_override in custom_flows.items():
         if task_id not in base:
-            base[task_id] = task_override
+            base[task_id] = _deep_copy(task_override)
             continue
         task = base[task_id]
         for slot_id, slot_override in task_override.items():
@@ -268,9 +297,9 @@ def get_task_flows(tenant_settings: dict[str, Any]) -> dict[str, dict[str, Any]]
                     if sname in task.get("slots", {}):
                         task["slots"][sname].update(sval)
                     else:
-                        task["slots"][sname] = sval
+                        task["slots"][sname] = _deep_copy(sval)
             else:
-                task[slot_id] = slot_override
+                task[slot_id] = _deep_copy(slot_override)
 
     return base
 
