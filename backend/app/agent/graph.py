@@ -41,9 +41,48 @@ from app.agent.tools import (
     search_knowledge,
     get_contact,
     check_availability,
+    capture_lead,
 )
 from app.llm.router import LLMRouter
-from app.llm.base import Message
+from app.llm.base import Message, cost_usd
+
+
+def _accumulate_trace(
+    existing: dict[str, Any] | None,
+    *,
+    llm_result: Any = None,
+    tool_calls: list[dict[str, Any]] | None = None,
+    retrieval_hits: int | None = None,
+    zero_result: bool | None = None,
+) -> dict[str, Any]:
+    meta = dict(existing or {})
+    if llm_result is not None:
+        raw_in = getattr(llm_result, "input_tokens", 0)
+        raw_out = getattr(llm_result, "output_tokens", 0)
+        in_tok = raw_in if isinstance(raw_in, int) else 0
+        out_tok = raw_out if isinstance(raw_out, int) else 0
+        meta["input_tokens"] = int(meta.get("input_tokens", 0)) + in_tok
+        meta["output_tokens"] = int(meta.get("output_tokens", 0)) + out_tok
+        provider = getattr(llm_result, "provider", None)
+        model = getattr(llm_result, "model", None)
+        if isinstance(provider, str) and provider:
+            meta["provider"] = provider
+        if isinstance(model, str) and model:
+            meta["model"] = model
+        model_name = model if isinstance(model, str) else ""
+        try:
+            meta["cost_usd"] = float(meta.get("cost_usd", 0.0)) + float(cost_usd(model_name, in_tok, out_tok))
+        except Exception:
+            pass
+    if tool_calls:
+        existing_calls = list(meta.get("tool_calls") or [])
+        existing_calls.extend(tool_calls)
+        meta["tool_calls"] = existing_calls
+    if retrieval_hits is not None:
+        meta["retrieval_hits"] = retrieval_hits
+    if zero_result is not None:
+        meta["zero_result"] = zero_result
+    return meta
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -110,13 +149,32 @@ async def understand_node(state: AgentState, config: RunnableConfig) -> dict:
     if last_slot_asked:
         task_context += f"\nThat question was asking for slot: '{last_slot_asked}'"
 
+    page_context = state.get("page_context") or {}
+    page_hint = ""
+    if page_context:
+        page_parts = [
+            f"{k}={v}"
+            for k, v in page_context.items()
+            if v and k in ("page_url", "page_title", "section", "heading")
+        ]
+        if page_parts:
+            page_hint = "\nVisitor current page context: " + ", ".join(page_parts)
+
+    available_flows = get_task_flows(tenant_config)
+    flows_hint = ""
+    if available_flows:
+        flows_hint = "\nConfigured task flows: " + ", ".join(
+            f"{tid} (triggers: {t.get('trigger_chips', [])})"
+            for tid, t in available_flows.items()
+        )
+
     schema_json = json.dumps(UserUnderstanding.model_json_schema(), indent=2)
 
     system_prompt = f"""\
 You are the UNDERSTAND module for {business_name}.
 Your job: parse the user's latest message given the conversation context, and return structured JSON.
 
-{task_context}{slot_summary}
+{task_context}{slot_summary}{page_hint}{flows_hint}
 
 CONVERSATION HISTORY (most recent last):
 {history}
@@ -129,23 +187,32 @@ CRITICAL RULES:
    - needs_tools = false
    - missing_info = []
 
-2. If the user selected or typed a task action/trigger (e.g. "Book an appointment", "Request a quote", "Plan my visit"):
-   - intent.primary_intent = "task_trigger"
-   - intent.triggered_task = the matching task id
+2. Use intent.primary_intent = "task_trigger" ONLY if the user clearly triggers one of the Configured task flows listed above:
+   - intent.triggered_task = the exact matching task id from Configured task flows
    - needs_tools = false
+   If no Configured task flow matches (for example "Register now", "i want registration", "how to book"):
+   - Do NOT invent a task_trigger. Use intent.primary_intent = "ask_knowledge" with needs_tools = true, and set intent.search_query to a clean, typo-corrected, context-resolved search query (including the active item/topic from conversation history, e.g. "Golden Pagoda Marathon 2027 registration link fees categories").
 
-3. If the user asks to refine or adjust previous options (e.g. "cheaper", "more options", "different date", "the second one"):
+3. Use intent.primary_intent = "capture_lead" ONLY if the user provides actual contact details (a phone number or email address, optionally with name/interest) asking to be contacted:
+   - intent.primary_intent = "capture_lead"
+   - intent.slot_values = {{"name": <name or null>, "phone": <phone or null>, "email": <email or null>, "interest": <what they want>}}
+   - needs_tools = true
+
+4. If the user asks to refine or adjust previous options (e.g. "cheaper", "more options", "different date", "the second one"):
    - intent.primary_intent = "refine"
    - intent.refinement_instruction = their instruction in plain English
    - needs_tools = false
 
-4. missing_info MUST contain AT MOST ONE item — the single most critical gap.
+5. Always fix typos and resolve context in intent.search_query when needs_tools = true (e.g. "i want refgistrtion" -> "<topic from history> registration fees link").
+
+6. missing_info MUST contain AT MOST ONE item — the single most critical gap.
+   NEVER put external form-only fields (such as age, gender, date of birth, payment details, or ID numbers) into missing_info.
    If we can search with what we have, leave missing_info empty.
 
-5. Reply language detection: detect whether the user is writing in English, Hindi, or
+7. Reply language detection: detect whether the user is writing in English, Hindi, or
    Hinglish (Hindi+English mix). Set language = "en" | "hi" | "hinglish".
 
-6. For slot_fill, parse values accurately:
+8. For slot_fill, parse values accurately:
    - numbers/quantities: "4days" → 4, "tin din" → 3, "10 tonnes" → 10
    - lists/multi-select: parse selected options as list of strings
 
@@ -159,6 +226,7 @@ Return ONLY valid JSON, no prose.
     # Also pass the last user message explicitly so the model focuses on it
     internal_messages.append(Message(role="user", content=last_user_msg))
 
+    trace_meta = dict(state.get("trace_meta") or {})
     try:
         result = await llm.complete(
             messages=internal_messages,
@@ -166,6 +234,7 @@ Return ONLY valid JSON, no prose.
             purpose="understand",
             json_mode=True,
         )
+        trace_meta = _accumulate_trace(trace_meta, llm_result=result)
         data = result.json()
         response = UserUnderstanding.model_validate(data)
     except Exception:
@@ -186,18 +255,27 @@ Return ONLY valid JSON, no prose.
         new_slot_state.update(response.intent.slot_values)
         memory.extracted_slots.update(response.intent.slot_values)
 
-    # If a task was triggered and none is active yet, start it
-    new_active_task = active_task
+    # Clear stale active_task if it does not exist in configured flows
+    new_active_task = active_task if (active_task and active_task in available_flows) else None
+    if new_active_task != active_task:
+        new_slot_state = {}
+
     if response.intent.primary_intent == "task_trigger" and response.intent.triggered_task:
-        new_active_task = response.intent.triggered_task
-        if new_active_task != active_task:
-            # Reset slot state when starting a new task
-            new_slot_state = {}
+        if response.intent.triggered_task in available_flows:
+            new_active_task = response.intent.triggered_task
+            if new_active_task != active_task:
+                # Reset slot state when starting a new task
+                new_slot_state = {}
+        else:
+            # Never trap the session in an unconfigured task id
+            response.intent.primary_intent = "ask_knowledge"
+            response.intent.triggered_task = None
+            response.needs_tools = True
 
     # Also detect task triggers from chip labels that the LLM may have classified as greet/search
     if not new_active_task:
         detected = task_for_trigger(last_user_msg, tenant_config)
-        if detected:
+        if detected and detected in available_flows:
             new_active_task = detected
             new_slot_state = {}
             response.intent.primary_intent = "task_trigger"
@@ -209,6 +287,7 @@ Return ONLY valid JSON, no prose.
         "memory": memory,
         "active_task": new_active_task,
         "slot_state": new_slot_state,
+        "trace_meta": trace_meta,
         "steps_this_turn": state.get("steps_this_turn", 0) + 1,
     }
 
@@ -242,39 +321,100 @@ async def retrieve_node(state: AgentState, config: RunnableConfig) -> dict:
     active_task = state.get("active_task")
     last_msg = _last_human_text(state)
 
+    raw_search_q = (understanding.intent.search_query or "").strip() if understanding.intent else ""
+    base_q = raw_search_q or last_msg
+
     # Clean query from conversational fluff
     clean_query = re.sub(
         r'^(tell\s+me\s+more\s+about|tell\s+me\s+about|what\s+is|what\s+are|details\s+about|explain|can\s+you\s+tell\s+me\s+about|tell\s+about)\s+',
         '',
-        last_msg,
+        base_q,
         flags=re.IGNORECASE,
     ).strip()
     clean_query = clean_query.split("\n\n[Selected Product Details:")[0].split("\n\n[Context:")[0].strip() or clean_query
 
-    if intent in ("search_catalog", "ask_knowledge"):
+    import time
+    tool_calls_log: list[dict[str, Any]] = []
+
+    if intent == "capture_lead":
+        slots = understanding.intent.slot_values or {}
+        t0 = time.perf_counter()
+        res_lead = await capture_lead(
+            name=slots.get("name"),
+            phone=slots.get("phone"),
+            email=slots.get("email"),
+            notes=slots.get("interest") or last_msg,
+            payload={"slot_state": slot_state, "extracted": slots},
+            config=config,
+        )
+        lead_ms = int((time.perf_counter() - t0) * 1000)
+        tool_calls_log.append({
+            "tool": "capture_lead",
+            "arguments": {"has_phone": bool(slots.get("phone")), "has_email": bool(slots.get("email"))},
+            "result_count": 1 if res_lead.get("lead_captured") else 0,
+            "result_ids": [res_lead["lead_id"]] if res_lead.get("lead_id") else [],
+            "ok": bool(res_lead.get("lead_captured")),
+            "latency_ms": lead_ms,
+        })
+        results.append({"tool": "capture_lead", "result": res_lead})
+
+    elif intent in ("search_catalog", "ask_knowledge"):
         # 1. Search Catalog
+        t0 = time.perf_counter()
         res_cat = await search_catalog(
             entity_type=understanding.intent.entity_type,
             filters=understanding.hard_constraints,
             semantic_query=clean_query or last_msg,
             config=config,
         )
+        cat_ms = int((time.perf_counter() - t0) * 1000)
+        tool_calls_log.append({
+            "tool": "search_catalog",
+            "arguments": {"entity_type": understanding.intent.entity_type, "query": clean_query or last_msg},
+            "result_count": len(res_cat),
+            "result_ids": [item["id"] for item in res_cat if item.get("id")],
+            "ok": True,
+            "latency_ms": cat_ms,
+        })
         if res_cat:
             results.append({"tool": "search_catalog", "result": res_cat})
 
         # 2. Search Knowledge
+        t1 = time.perf_counter()
         res_know = await search_knowledge(clean_query or last_msg, config)
-        if res_know and "No relevant knowledge" not in str(res_know):
+        know_ms = int((time.perf_counter() - t1) * 1000)
+        know_has_hits = bool(res_know and "No relevant knowledge" not in str(res_know))
+        tool_calls_log.append({
+            "tool": "search_knowledge",
+            "arguments": {"query": clean_query or last_msg},
+            "result_count": 1 if know_has_hits else 0,
+            "result_ids": [],
+            "ok": True,
+            "latency_ms": know_ms,
+        })
+        if know_has_hits:
             results.append({"tool": "search_knowledge", "result": res_know})
         elif not res_cat:
             results.append({"tool": "search_knowledge", "result": res_know or "No relevant knowledge found."})
 
     elif intent == "contact":
+        t0 = time.perf_counter()
         res = await get_contact(None, config)
+        contact_ms = int((time.perf_counter() - t0) * 1000)
+        tool_calls_log.append({
+            "tool": "get_contact",
+            "arguments": {},
+            "result_count": 1 if res else 0,
+            "result_ids": [],
+            "ok": True,
+            "latency_ms": contact_ms,
+        })
         results.append({"tool": "get_contact", "result": res})
 
+    trace_meta = _accumulate_trace(state.get("trace_meta"), tool_calls=tool_calls_log)
     return {
         "tool_results": state.get("tool_results", []) + results,
+        "trace_meta": trace_meta,
         "steps_this_turn": state.get("steps_this_turn", 0) + 1,
     }
 
@@ -283,36 +423,87 @@ async def retrieve_node(state: AgentState, config: RunnableConfig) -> dict:
 # evaluate_node
 # ---------------------------------------------------------------------------
 
+def _valid_contact_actions(tenant_config: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = tenant_config.get("contact_actions") or tenant_config.get("actions") or []
+    if not isinstance(raw, list):
+        return []
+    return [
+        a for a in raw
+        if isinstance(a, dict) and str(a.get("label") or "").strip() and str(a.get("value") or "").strip()
+    ]
+
+
 async def evaluate_node(state: AgentState, config: RunnableConfig) -> dict:
     """Evaluate retrieval quality and decide if contact options are relevant."""
     tool_results = state.get("tool_results", [])
     zero_streak = state.get("zero_results_streak", 0)
-    contact_actions = state.get("contact_actions", [])
+    contact_actions = list(state.get("contact_actions", []))
+    understanding = state.get("understanding")
 
+    searched = bool(understanding and understanding.needs_tools and understanding.intent.primary_intent in ("search_catalog", "ask_knowledge"))
+    cat_hits = 0
+    know_hits = 0
     for tr in tool_results:
-        if tr["tool"] == "search_catalog" and not tr["result"]:
-            zero_streak += 1
-        if tr["tool"] == "search_knowledge" and "No relevant knowledge" in str(tr.get("result", "")):
-            zero_streak += 1
+        if tr["tool"] == "search_catalog" and isinstance(tr.get("result"), list):
+            cat_hits += len(tr["result"])
+        if tr["tool"] == "search_knowledge" and tr.get("result") and "No relevant knowledge" not in str(tr.get("result", "")):
+            know_hits += 1
 
-    # Inject contact actions when there is a wall or explicit contact request
-    if zero_streak > 0 or any(tr["tool"] == "get_contact" for tr in tool_results):
+    retrieval_hits = cat_hits + know_hits
+    zero_result = searched and retrieval_hits == 0
+    if zero_result:
+        zero_streak += 1
+
+    # Inject real configured contact actions when zero results or explicit contact request
+    if zero_result or any(tr["tool"] == "get_contact" for tr in tool_results):
         tenant_config = state.get("tenant_config", {})
-        contact_actions = tenant_config.get("contact_actions", tenant_config.get("actions", []))
-        if not contact_actions:
-            contact_actions = [
-                {"id": "whatsapp", "kind": "link", "label": "WhatsApp us",
-                 "value": "https://wa.me/919876543210"},
-                {"id": "call", "kind": "phone", "label": "Call us", "value": "+91-9876543210"},
-            ]
+        configured = _valid_contact_actions(tenant_config)
+        if configured:
+            contact_actions = configured
+
+    trace_meta = _accumulate_trace(
+        state.get("trace_meta"),
+        retrieval_hits=retrieval_hits,
+        zero_result=zero_result,
+    )
 
     # Never skip generation: the LLM must ALWAYS compose a helpful, natural response
     return {
         "zero_results_streak": zero_streak,
         "contact_actions": contact_actions,
         "skip_generate": False,
+        "trace_meta": trace_meta,
         "steps_this_turn": state.get("steps_this_turn", 0) + 1,
     }
+
+
+def _build_slot_question_blocks(slot_name: str, slot_def: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    """Build question text + matching UI control block for a single missing slot."""
+    question = slot_def.get("question", f"What is your {slot_name}?")
+    blocks: list[dict[str, Any]] = [{"type": "text", "content": question}]
+    slot_type = slot_def.get("type", "text")
+    if slot_type in ("multi_select", "single_select") and slot_def.get("chip_options"):
+        blocks.append({
+            "type": "chips",
+            "mode": "multi" if slot_type == "multi_select" else "single",
+            "slot": slot_name,
+            "options": [
+                {"id": opt.lower().replace(" ", "_").replace("&", "and"), "label": opt}
+                for opt in slot_def["chip_options"]
+            ],
+        })
+    elif slot_type == "number":
+        blocks.append({
+            "type": "stepper",
+            "slot": slot_name,
+            "label": slot_def.get("display_name", slot_name),
+            "min": slot_def.get("min", 1),
+            "max": slot_def.get("max", 30),
+            "default": slot_def.get("default", 1),
+        })
+    elif slot_type == "date_range":
+        blocks.append({"type": "date_range", "slot": slot_name})
+    return question, blocks
 
 
 # ---------------------------------------------------------------------------
@@ -366,90 +557,16 @@ async def respond_node(state: AgentState, config: RunnableConfig) -> dict:
         ]
         return {"blocks": blocks, "final_response": None}
 
-    # ── Path 2: task_trigger — start the task, ask first missing slot ──────
-    if understanding and understanding.intent.primary_intent == "task_trigger" and active_task:
-        task_flows = get_task_flows(tenant_config)
-        task = task_flows.get(active_task, {})
+    # ── Path 2 & 3: task_trigger / slot_fill — ask next missing slot ──────
+    if (
+        understanding
+        and understanding.intent.primary_intent in ("task_trigger", "slot_fill")
+        and active_task
+    ):
         missing = next_missing_slot(active_task, slot_state, tenant_config)
-
         if missing:
             slot_name, slot_def = missing
-            blocks: list[dict[str, Any]] = []
-
-            question = slot_def.get("question", f"What is your {slot_name}?")
-            blocks.append({"type": "text", "content": question})
-
-            slot_type = slot_def.get("type", "text")
-            if slot_type == "multi_select" and slot_def.get("chip_options"):
-                blocks.append({
-                    "type": "chips",
-                    "mode": "multi",
-                    "slot": slot_name,
-                    "options": [
-                        {"id": opt.lower().replace(" ", "_").replace("&", "and"), "label": opt}
-                        for opt in slot_def["chip_options"]
-                    ],
-                })
-            elif slot_type in ("single_select",) and slot_def.get("chip_options"):
-                blocks.append({
-                    "type": "chips",
-                    "mode": "single",
-                    "slot": slot_name,
-                    "options": [
-                        {"id": opt.lower().replace(" ", "_").replace("&", "and"), "label": opt}
-                        for opt in slot_def["chip_options"]
-                    ],
-                })
-            elif slot_type == "number":
-                blocks.append({
-                    "type": "stepper",
-                    "slot": slot_name,
-                    "label": slot_def.get("display_name", slot_name),
-                    "min": slot_def.get("min", 1),
-                    "max": slot_def.get("max", 30),
-                    "default": slot_def.get("default", 1),
-                })
-            elif slot_type == "date_range":
-                blocks.append({"type": "date_range", "slot": slot_name})
-
-            return {
-                "blocks": blocks,
-                "last_question": question,
-                "last_slot_asked": slot_name,
-                "final_response": None,
-            }
-        # All required slots filled — fall through to compose the result
-
-    # ── Path 3: slot_fill — update slots, ask next or produce result ────────
-    if understanding and understanding.intent.primary_intent == "slot_fill" and active_task:
-        missing = next_missing_slot(active_task, slot_state, tenant_config)
-
-        if missing:
-            # Still need more slots — ask the next one
-            slot_name, slot_def = missing
-            question = slot_def.get("question", f"What is your {slot_name}?")
-            blocks = []
-            blocks.append({"type": "text", "content": question})
-            slot_type = slot_def.get("type", "text")
-            if slot_type == "multi_select" and slot_def.get("chip_options"):
-                blocks.append({
-                    "type": "chips",
-                    "mode": "multi",
-                    "slot": slot_name,
-                    "options": [
-                        {"id": opt.lower().replace(" ", "_").replace("&", "and"), "label": opt}
-                        for opt in slot_def["chip_options"]
-                    ],
-                })
-            elif slot_type == "number":
-                blocks.append({
-                    "type": "stepper",
-                    "slot": slot_name,
-                    "label": slot_def.get("display_name", slot_name),
-                    "min": slot_def.get("min", 1),
-                    "max": slot_def.get("max", 30),
-                    "default": slot_def.get("default", 1),
-                })
+            question, blocks = _build_slot_question_blocks(slot_name, slot_def)
             return {
                 "blocks": blocks,
                 "last_question": question,
@@ -470,6 +587,7 @@ async def respond_node(state: AgentState, config: RunnableConfig) -> dict:
     # Build context
     context_parts: list[str] = []
     catalog_items: list[dict[str, Any]] = []
+    lead_captured = False
     for tr in tool_results:
         if tr["tool"] == "search_catalog" and tr["result"]:
             catalog_items = tr["result"][:3]  # max 3
@@ -479,6 +597,13 @@ async def respond_node(state: AgentState, config: RunnableConfig) -> dict:
             )
         elif tr["tool"] == "search_knowledge" and tr["result"]:
             context_parts.append(f"KNOWLEDGE:\n{tr['result']}")
+        elif tr["tool"] == "capture_lead" and tr.get("result"):
+            lead_res = tr["result"]
+            if lead_res.get("lead_captured"):
+                lead_captured = True
+                context_parts.append("LEAD CAPTURED:\n" + json.dumps(lead_res, indent=2))
+            else:
+                context_parts.append("LEAD NOT CAPTURED:\n" + json.dumps(lead_res, indent=2))
 
     # Slot summary for the LLM
     slot_summary = ""
@@ -488,7 +613,10 @@ async def respond_node(state: AgentState, config: RunnableConfig) -> dict:
         )
 
     task_instruction = ""
-    if active_task and _all_required_filled(active_task, slot_state, tenant_config):
+    task_completed = bool(
+        active_task and _all_required_filled(active_task, slot_state, tenant_config)
+    )
+    if task_completed:
         task_flows = get_task_flows(tenant_config)
         task_def = task_flows.get(active_task, {})
         task_name = task_def.get("display_name", active_task.replace("_", " ").title())
@@ -537,6 +665,15 @@ Format your response as JSON:
   "chips": {json.dumps(refinement_chips or ["Contact team", "Ask another question"])}
 }}
 """
+    elif lead_captured:
+        task_instruction = """
+A lead/registration request was JUST saved to the database (see LEAD CAPTURED in context).
+Return your answer as JSON:
+{
+  "prose": "Warmly confirm the details that were saved and clearly state what happens next.",
+  "chips": ["Ask another question", "Event details"]
+}
+"""
     elif catalog_items:
         task_instruction = """
 Return your answer as JSON:
@@ -556,17 +693,39 @@ Return your answer as JSON:
 }
 """
 
+    page_context = state.get("page_context") or {}
+    page_note = ""
+    if page_context:
+        page_parts = [
+            f"{k}={v}"
+            for k, v in page_context.items()
+            if v and k in ("page_url", "page_title", "section", "heading")
+        ]
+        if page_parts:
+            page_note = "\nVisitor current page: " + ", ".join(page_parts)
+
     sys_prompt = f"""\
 You are {persona_name} — the AI guide for {tenant_config.get('business_name', 'this business')}.
 {language_instruction}
 
+CAPABILITIES:
+- You ONLY answer questions from the context below and (when the user explicitly shares a phone or email to be contacted) save a callback inquiry via capture_lead.
+- You CANNOT submit online registrations, complete sign-ups, process payments, or modify external bookings/databases.
+
 RULES:
-- NEVER invent facts, prices, phone numbers, or item names not in the context below.
-- If you don't know a price, say "Price on request".
+- NEVER invent facts, prices, phone numbers, distances, URLs, or item names not in the context below.
+- NEVER claim that a registration, booking, order, or request has been "noted", "received", "confirmed", or "submitted", or that our team will "reach out/contact shortly", UNLESS `LEAD CAPTURED:` appears in the context below OR all required slots of a configured task just completed above.
+- NEVER ask the user to type personal registration-form fields (such as age, gender, date of birth, address, ID numbers, t-shirt size, or payment info), and NEVER say you are completing or finishing their registration inside chat.
+- If the user asks to register, book, or sign up (and `LEAD CAPTURED:` is NOT in context):
+  * Clearly explain in 1 sentence that registration is completed on the official website/portal (not inside chat), and include the exact registration URL or portal steps from KNOWLEDGE / CATALOG ITEMS if present (or tell them to open the site's registration portal).
+  * Answer or list any helpful event/category details from context (e.g. race categories), and ONLY mention they can share their name and phone/email if they want a human team member to contact them.
+- When you ask a question that has known options in the context (for example race distances, ticket tiers, or categories), put those exact options in "chips" so the user can tap one directly instead of generic chips like "Contact team".
+- Only quote a price or fee if a number/currency actually appears in context; otherwise omit pricing completely (never force "Price on request" on events, portals, or informational items).
 - Be warm, concise, and conversational.
 - Do NOT re-greet (no "Namaste", "Hello" at the start).
 - Match the user's register (formal/casual).
 - Ask AT MOST ONE question. If asking, make it the very last sentence.
+{page_note}
 {slot_summary}
 
 {chr(10).join(context_parts) if context_parts else "No catalog context available for this query."}
@@ -580,6 +739,7 @@ RULES:
         elif isinstance(msg, AIMessage):
             messages_for_llm.append(Message(role="assistant", content=msg.content))
 
+    trace_meta = dict(state.get("trace_meta") or {})
     try:
         result = await llm.complete(
             messages=messages_for_llm,
@@ -588,6 +748,7 @@ RULES:
             json_mode=True,
             max_tokens=1200,
         )
+        trace_meta = _accumulate_trace(trace_meta, llm_result=result)
         raw = result.json()
     except Exception:
         raw = {"prose": "I'm having a little trouble right now. Please try again or contact us."}
@@ -598,12 +759,16 @@ RULES:
     # Build a plain-text version for storage
     prose = raw.get("prose") or raw.get("summary") or ""
 
-    return {
+    result_update: dict[str, Any] = {
         "blocks": blocks,
         "final_response": prose,
+        "trace_meta": trace_meta,
         "last_question": None,
         "last_slot_asked": None,
     }
+    if task_completed or lead_captured:
+        result_update["active_task"] = None
+    return result_update
 
 
 # ---------------------------------------------------------------------------
@@ -613,8 +778,13 @@ RULES:
 def _all_required_filled(
     task_id: str, slot_state: dict[str, Any], tenant_config: dict[str, Any]
 ) -> bool:
-    """True when all required slots for the task are filled."""
+    """True only when a configured task has required slots and all of them are filled."""
     from app.agent.task_flows import get_task_flows, next_missing_slot
+
+    task_flows = get_task_flows(tenant_config)
+    task_def = task_flows.get(task_id)
+    if not task_def or not task_def.get("required_slots"):
+        return False
     return next_missing_slot(task_id, slot_state, tenant_config) is None
 
 
@@ -671,6 +841,12 @@ def _json_to_blocks(
                 {"id": c.lower().replace(" ", "_"), "label": c}
                 for c in chips
             ],
+        })
+
+    if contact_actions:
+        blocks.append({
+            "type": "contact_actions",
+            "actions": contact_actions,
         })
 
     return blocks

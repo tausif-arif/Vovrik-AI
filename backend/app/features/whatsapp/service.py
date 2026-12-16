@@ -77,7 +77,7 @@ class WhatsAppService:
         - `hub.verify_token = <secret>`
         - `hub.challenge = <integer>`
         """
-        expected_token = self.settings.meta_verify_token or "smart_agent_verify_token_2026"
+        expected_token = (self.settings.meta_verify_token or "").strip()
 
         if mode != "subscribe":
             logger.warning("whatsapp_handshake_invalid_mode", extra={"mode": mode})
@@ -86,8 +86,7 @@ class WhatsAppService:
                 extra={"mode": mode},
             )
 
-        valid_tokens = {expected_token, "smart_agent_verify_token_2026", "my_custom_secret_verify_token_2026"}
-        if not any(hmac.compare_digest(verify_token, t) for t in valid_tokens if t):
+        if not expected_token or not hmac.compare_digest(verify_token, expected_token):
             logger.warning("whatsapp_handshake_token_mismatch")
             raise Forbidden(
                 "Verification token mismatch",
@@ -105,7 +104,9 @@ class WhatsAppService:
         """
         app_secret = self.settings.meta_app_secret
         if not app_secret:
-            # If no secret configured in development, skip verification
+            if self.settings.is_production:
+                logger.error("whatsapp_missing_app_secret_in_production")
+                return False
             return True
 
         if not signature_header or not signature_header.startswith("sha256="):

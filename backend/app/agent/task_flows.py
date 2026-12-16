@@ -249,16 +249,125 @@ BUILTIN_TASK_TEMPLATES: dict[str, dict[str, Any]] = {
 TOURISM_TASK_FLOWS = BUILTIN_TASK_TEMPLATES
 
 
+def _slugify_key(value: str) -> str:
+    cleaned = "".join(ch if ch.isalnum() else "_" for ch in value.strip().lower())
+    while "__" in cleaned:
+        cleaned = cleaned.replace("__", "_")
+    return cleaned.strip("_") or "task"
+
+
+_EXTERNAL_FORM_FIELDS = frozenset({
+    "age",
+    "gender",
+    "sex",
+    "dob",
+    "date_of_birth",
+    "birth_date",
+    "aadhaar",
+    "passport",
+    "pan",
+    "id_number",
+    "card",
+    "payment",
+    "cvv",
+    "otp",
+    "password",
+    "t_shirt_size",
+    "shirt_size",
+    "emergency_contact",
+    "blood_group",
+})
+
+
+def build_dynamic_task_flows(
+    customer_tasks: list[Any] | None,
+    required_information: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Convert discovered generic customer tasks into config-driven task flows.
+
+    Skips external registration/checkout forms and sensitive personal KYC fields
+    when no payment/registration API integration exists.
+    """
+    flows: dict[str, dict[str, Any]] = {}
+    if not customer_tasks:
+        return flows
+
+    req_map = required_information if isinstance(required_information, dict) else {}
+    for raw_task in customer_tasks:
+        if isinstance(raw_task, str):
+            task_title = raw_task.strip()
+            task_fields = req_map.get(task_title) or req_map.get(_slugify_key(task_title)) or []
+        elif isinstance(raw_task, dict):
+            task_title = str(raw_task.get("name") or raw_task.get("label") or raw_task.get("title") or "").strip()
+            task_fields = raw_task.get("required_fields") or raw_task.get("fields") or req_map.get(task_title) or []
+        else:
+            continue
+
+        if not task_title or not isinstance(task_fields, list) or not task_fields:
+            continue
+
+        task_id = _slugify_key(task_title)
+        if any(k in task_id for k in ("checkout", "payment", "pay_fee", "pay_online")):
+            continue
+        lower_fields = {_slugify_key(str(f)) for f in task_fields}
+        if lower_fields & _EXTERNAL_FORM_FIELDS and any(
+            k in task_id for k in ("register", "registration", "signup", "sign_up", "apply", "enroll")
+        ):
+            continue
+
+        slots: dict[str, dict[str, Any]] = {}
+        required_slots: list[str] = []
+        for field in task_fields[:6]:
+            field_label = str(field).strip()
+            if not field_label:
+                continue
+            slot_id = _slugify_key(field_label)
+            if slot_id in slots or slot_id in _EXTERNAL_FORM_FIELDS:
+                continue
+            required_slots.append(slot_id)
+            lower_f = field_label.lower()
+            slot_type = SLOT_DATE_RANGE if any(k in lower_f for k in ("date", "when", "day", "schedule")) else (
+                SLOT_NUMBER if any(k in lower_f for k in ("quantity", "qty", "count", "guests", "tickets", "people")) else SLOT_TEXT
+            )
+            slot_def: dict[str, Any] = {
+                "type": slot_type,
+                "display_name": field_label,
+                "question": f"Could you share your {field_label.lower()}?",
+            }
+            if slot_type == SLOT_NUMBER:
+                slot_def["widget"] = "stepper"
+                slot_def["min"] = 1
+                slot_def["max"] = 1000
+                slot_def["default"] = 1
+            slots[slot_id] = slot_def
+
+        if not required_slots:
+            continue
+
+        flows[task_id] = {
+            "display_name": task_title,
+            "trigger_chips": [task_title, task_id.replace("_", " ")],
+            "required_slots": required_slots,
+            "optional_slots": [],
+            "result_type": "summary",
+            "slots": slots,
+            "refinement_chips": [
+                {"id": "ask_another", "label": "Ask another question"},
+                {"id": "contact_team", "label": "Talk to our team", "kind": "action"},
+            ],
+        }
+    return flows
+
+
 def get_task_flows(tenant_settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Return the task flow configurations for a tenant.
 
     Hierarchy:
-    1. Tenant explicit flows: If tenant has defined custom task flows in their
-       settings (JSONB ``task_flows``), those are loaded directly.
-    2. Tenant vertical template: If tenant specifies a template pack (e.g.
-       "tourism", "clinic", "b2b"), the corresponding template flows are loaded.
-    3. Default baseline: If settings are empty (e.g. test fixtures), built-in
-       starter templates are returned.
+    1. Tenant explicit flows (`task_flows` JSONB) — always respected.
+    2. Explicit vertical starter pack (`tourism`, `clinic`, `b2b`/`steel`), when matching.
+    3. Empty `{}` fallback ONLY for unconfigured test fixtures (`tenant_settings == {}`),
+       never leaking unrelated industry flows (like tourism/clinic) into arbitrary
+       configured businesses (events, retail, general services, etc.).
     """
     custom_flows: dict[str, Any] = tenant_settings.get("task_flows") or {}
     vertical = (
@@ -277,16 +386,21 @@ def get_task_flows(tenant_settings: dict[str, Any]) -> dict[str, dict[str, Any]]
         base = {
             "book_appointment": _deep_copy(BUILTIN_TASK_TEMPLATES["book_appointment"]),
         }
-    elif any(t in vertical for t in ("b2b", "manufacturing", "steel", "wholesale", "ecommerce")):
+    elif any(t in vertical for t in ("b2b", "manufacturing", "steel", "wholesale")):
         base = {
             "request_quote": _deep_copy(BUILTIN_TASK_TEMPLATES["request_quote"]),
         }
-    else:
-        # Default starter templates (for test suite or unconfigured tenants)
+    elif not vertical:
+        # Unconfigured test fixture or explicit task_flows override without a vertical
         base = {k: _deep_copy(v) for k, v in BUILTIN_TASK_TEMPLATES.items()}
+    else:
+        # Generic tenant: never inject unrelated vertical templates (e.g. tourism into an event)
+        base = {}
 
     # Merge any tenant overrides or custom tasks
     for task_id, task_override in custom_flows.items():
+        if not isinstance(task_override, dict):
+            continue
         if task_id not in base:
             base[task_id] = _deep_copy(task_override)
             continue

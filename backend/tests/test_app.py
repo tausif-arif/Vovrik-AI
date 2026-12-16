@@ -205,3 +205,77 @@ def test_malformed_chips_are_skipped_not_fatal() -> None:
         settings={"chips": [{"no_label": True}, "garbage", {"id": "a", "label": "Ok"}]},
     )
     assert [chip.id for chip in widget_config_from_tenant(tenant).chips] == ["a"]
+
+
+def test_cors_is_strict_on_admin_and_open_for_widget_preflight(client: TestClient) -> None:
+    admin_ok = client.options(
+        "/v1/auth/login",
+        headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "POST"},
+    )
+    assert admin_ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert admin_ok.headers.get("access-control-allow-credentials") == "true"
+
+    admin_bad = client.options(
+        "/v1/auth/login",
+        headers={"Origin": "https://evil.example.com", "Access-Control-Request-Method": "POST"},
+    )
+    assert "access-control-allow-origin" not in admin_bad.headers
+
+    widget_preflight = client.options(
+        "/v1/widget/session",
+        headers={"Origin": "https://client-event.com", "Access-Control-Request-Method": "POST"},
+    )
+    assert widget_preflight.headers.get("access-control-allow-origin") == "https://client-event.com"
+    assert "access-control-allow-credentials" not in widget_preflight.headers
+
+
+def test_teaser_uses_tenant_greeting_or_page_context() -> None:
+    from app.features.chat.schemas import TeaserRequest
+    from app.features.chat.service import ChatService
+
+    service = ChatService(None)  # type: ignore[arg-type]
+    tenant = Tenant(
+        id=uuid.uuid4(),
+        slug="event-demo",
+        name="City Fest",
+        vertical_pack_slug="sales",
+        settings={"business_name": "City Fest"},
+    )
+    resp = service.build_teaser(tenant, TeaserRequest(section="Nearby Stays"))
+    assert "Nearby Stays" in resp.text
+    assert "City Fest" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_ontology_extraction_respects_tpm_budget_and_retries() -> None:
+    from unittest.mock import MagicMock
+    from app.features.knowledge.service import (
+        EXTRACTION_CHAR_BUDGET,
+        EXTRACTION_RETRY_CHAR_BUDGET,
+        _build_budgeted_prompt_text,
+        _extract_ontology_with_budget,
+    )
+
+    sections = [("HOMEPAGE", "A" * 20_000), ("PAGE (/schedule)", "B" * 20_000), ("PAGE (/nearby)", "C" * 20_000)]
+    budgeted = _build_budgeted_prompt_text(sections)
+    assert len(budgeted) <= EXTRACTION_CHAR_BUDGET
+    assert "HOMEPAGE:" in budgeted
+    assert "PAGE (/schedule):" in budgeted
+    assert "PAGE (/nearby):" in budgeted
+
+    calls: list[tuple[str, int]] = []
+
+    class FakeLLM:
+        async def complete(self, messages, *, tier, **kwargs):
+            calls.append((tier, len(messages[1].content)))
+            if len(calls) == 1:
+                raise RuntimeError("413 Request too large")
+            res = MagicMock()
+            res.json = MagicMock(return_value={"business_name": "Golden Pagoda"})
+            return res
+
+    out = await _extract_ontology_with_budget(FakeLLM(), "sys", sections, tier="strong")  # type: ignore[arg-type]
+    assert out["business_name"] == "Golden Pagoda"
+    assert calls[0][0] == "strong"
+    assert calls[1][0] == "fast"
+    assert calls[1][1] <= EXTRACTION_RETRY_CHAR_BUDGET + 20

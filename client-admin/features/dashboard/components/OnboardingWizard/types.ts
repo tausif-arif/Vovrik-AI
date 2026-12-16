@@ -29,6 +29,7 @@ export interface CrawlResponse {
   chips?: string[];
   offerings?: OfferingItem[];
   customer_tasks?: any[];
+  required_information?: Record<string, any>;
   actions?: ActionItem[];
   potential_issues?: string[];
   crawled_pages?: CrawledPage[];

@@ -23,9 +23,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from app import __version__
 from app.api.middleware import AccessLogMiddleware, RequestIdMiddleware
@@ -121,6 +121,58 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("shutdown")
 
 
+class PathScopedCORSMiddleware(BaseHTTPMiddleware):
+    """Strict CORS for admin/auth routes; origin-checked CORS for public widget routes."""
+
+    def __init__(self, app: FastAPI, allowed_admin_origins: list[str]) -> None:
+        super().__init__(app)
+        self.allowed_admin_origins = {o.rstrip("/") for o in allowed_admin_origins}
+
+    @staticmethod
+    def _is_widget_path(path: str) -> bool:
+        return path.startswith("/v1/widget") or path in ("/v1/teaser", "/v1/widget/teaser")
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        origin = request.headers.get("origin")
+        is_widget = self._is_widget_path(request.url.path)
+
+        if request.method == "OPTIONS":
+            resp = Response(status_code=204)
+            if origin:
+                norm = origin.rstrip("/")
+                if is_widget:
+                    resp.headers["Access-Control-Allow-Origin"] = norm
+                    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+                    resp.headers["Access-Control-Allow-Headers"] = (
+                        "Content-Type, Authorization, X-Widget-Public-Key, X-Session-Token, X-Request-Id"
+                    )
+                    resp.headers["Access-Control-Max-Age"] = "600"
+                elif norm in self.allowed_admin_origins:
+                    resp.headers["Access-Control-Allow-Origin"] = norm
+                    resp.headers["Access-Control-Allow-Credentials"] = "true"
+                    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+                    resp.headers["Access-Control-Allow-Headers"] = (
+                        "Content-Type, Authorization, X-Request-Id"
+                    )
+                    resp.headers["Access-Control-Max-Age"] = "600"
+                resp.headers["Vary"] = "Origin"
+            return resp
+
+        response = await call_next(request)
+        if origin:
+            norm = origin.rstrip("/")
+            if is_widget:
+                response.headers["Access-Control-Allow-Origin"] = norm
+                response.headers["Access-Control-Expose-Headers"] = "X-Request-Id"
+                response.headers["Vary"] = "Origin"
+            elif norm in self.allowed_admin_origins:
+                response.headers["Access-Control-Allow-Origin"] = norm
+                response.headers["Access-Control-Allow-Credentials"] = "true"
+                response.headers["Access-Control-Expose-Headers"] = "X-Request-Id"
+                response.headers["Vary"] = "Origin"
+        return response
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
@@ -139,21 +191,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
 
-    # CORS. Origins come from settings; `allow_credentials` is on because the
-    # refresh token is an HttpOnly cookie. That combination forbids a wildcard
-    # origin, which is why the list is explicit.
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-        # allow_origins=settings.cors_default_origins,
-        # allow_credentials=True,
-        # allow_methods=["GET", "POST", "OPTIONS"],
-        # allow_headers=["Content-Type", "Authorization", "X-Widget-Public-Key", "X-Request-Id"],
-        expose_headers=["X-Request-Id"],
-        max_age=600,
+        PathScopedCORSMiddleware,
+        allowed_admin_origins=settings.cors_default_origins,
     )
     # Added last runs first, so access logging wraps request-id assignment.
     app.add_middleware(AccessLogMiddleware)

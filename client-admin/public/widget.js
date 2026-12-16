@@ -752,25 +752,31 @@ class SmartAgentWidget extends HTMLElement {
                 .user-offering-preview,
                 .user-product-preview {
                     display: flex;
-                    flex-direction: column;
-                    gap: 6px;
+                    flex-direction: row;
+                    align-items: center;
+                    gap: 8px;
                     background: rgba(255, 255, 255, 0.16);
                     border-radius: var(--radius-md);
                     overflow: hidden;
-                    margin-bottom: 8px;
+                    margin-bottom: 6px;
+                    padding: 6px 8px;
                     border: 1px solid rgba(255, 255, 255, 0.25);
                     text-align: left;
-                    max-width: 220px;
+                    max-width: 240px;
                 }
                 .user-offering-thumb,
                 .user-product-thumb {
-                    width: 100%;
-                    height: 100px;
-                    object-fit: cover;
+                    width: 56px;
+                    height: 42px;
+                    min-width: 56px;
+                    border-radius: 6px;
+                    object-fit: contain;
+                    background: rgba(255, 255, 255, 0.92);
                 }
                 .user-offering-info,
                 .user-product-info {
-                    padding: 8px 10px;
+                    padding: 0;
+                    min-width: 0;
                 }
                 .user-offering-badge,
                 .user-product-badge {
@@ -835,18 +841,22 @@ class SmartAgentWidget extends HTMLElement {
                 .rich-cards {
                     display: flex;
                     flex-direction: column;
-                    gap: 8px;
-                    margin-top: 8px;
-                    width: 100%;
-                    max-width: 85%;
+                    gap: 6px;
+                    margin-top: 6px;
+                    width: calc(100% - 40px);
+                    max-width: calc(100% - 40px);
                     margin-left: 40px; /* Aligned with message text */
                 }
                 .rich-offering-item,
                 .rich-card {
+                    display: flex;
+                    flex-direction: row;
+                    align-items: flex-start;
+                    gap: 10px;
                     background: var(--surface);
                     border: 1px solid var(--border-light);
-                    border-radius: var(--radius-lg);
-                    padding: 14px 16px;
+                    border-radius: var(--radius-md, 10px);
+                    padding: 8px 10px;
                     box-shadow: var(--shadow-sm);
                     overflow: hidden;
                     cursor: pointer;
@@ -859,25 +869,64 @@ class SmartAgentWidget extends HTMLElement {
                     transform: translateY(-1px);
                 }
                 .rich-offering-item img,
-                .rich-card img { width: 100%; height: 140px; object-fit: cover; border-radius: var(--radius-sm); margin-bottom: 8px; }
+                .rich-card img {
+                    width: 72px;
+                    height: 52px;
+                    min-width: 72px;
+                    object-fit: contain;
+                    background: #f8fafc;
+                    border: 1px solid rgba(0, 0, 0, 0.06);
+                    border-radius: var(--radius-sm, 6px);
+                    padding: 2px;
+                    margin: 0;
+                    flex-shrink: 0;
+                }
+                .offering-ext-link {
+                    align-self: flex-start;
+                    margin-top: 3px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: var(--primary);
+                    text-decoration: none;
+                }
+                .offering-ext-link:hover {
+                    text-decoration: underline;
+                }
+                .rich-offering-body {
+                    flex: 1;
+                    min-width: 0;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 2px;
+                }
                 .offering-type-tag {
                     display: inline-block;
+                    align-self: flex-start;
                     font-size: 9px;
                     font-weight: 700;
                     text-transform: uppercase;
-                    letter-spacing: 0.5px;
+                    letter-spacing: 0.4px;
                     background: rgba(79, 126, 255, 0.12);
                     color: var(--primary);
-                    padding: 2px 6px;
+                    padding: 1px 5px;
                     border-radius: 4px;
-                    margin-bottom: 6px;
+                    margin-bottom: 1px;
                 }
                 .rich-offering-item h4,
-                .rich-card h4 { margin: 0 0 4px 0; font-size: 14px; font-weight: 600; color: var(--text-main); }
+                .rich-card h4 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--text-main); }
                 .rich-offering-item p,
-                .rich-card p { margin: 0; font-size: 13px; color: var(--text-mute); }
+                .rich-card p {
+                    margin: 0;
+                    font-size: 12px;
+                    line-height: 1.35;
+                    color: var(--text-mute);
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                }
                 .rich-offering-price,
-                .rich-card-price { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--primary); }
+                .rich-card-price { margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--primary); }
 
                 /* Chat Chips */
                 .chips {
@@ -1315,34 +1364,8 @@ class SmartAgentWidget extends HTMLElement {
                                 ${priceHtml}
                             </div>
                         `;
-                        c.addEventListener('click', async () => {
-                            const q = `Tell me more about ${item.name || 'this ' + category.toLowerCase()}`;
-                            const offeringContext = {
-                                id: item.id || item.name,
-                                name: item.name,
-                                entity_type: category,
-                                description: item.description || '',
-                                image_url: item.image || item.image_url || null,
-                                price_min: item.price_min || null,
-                                currency: item.currency || '₹',
-                                attributes: item.attributes || {}
-                            };
-
-                            const promptWithDetails = `${q}\n\n[Inquired ${category}:\n- Name: ${item.name}\n- Category: ${category}\n- Description: ${item.description || 'N/A'}\n- Pricing: ${item.price_min ? (item.currency || '₹') + ' ' + item.price_min : 'On request'}\n- Specifications: ${JSON.stringify(item.attributes || {})}]`;
-
-                            this.openChatWithText('');
-                            this.chatInput.value = '';
-                            this.addMessage({
-                                role: 'user',
-                                content: q,
-                                offering: offeringContext,
-                                product: offeringContext
-                            });
-                            this.chatInput.disabled = true;
-                            this.sendBtn.disabled = true;
-                            await this.sendMessage(promptWithDetails, offeringContext);
-                            this.chatInput.disabled = false;
-                            this.sendBtn.disabled = false;
+                        c.addEventListener('click', () => {
+                            this._askAboutOffering(item);
                         });
                         scroll.appendChild(c);
                     }
@@ -1492,6 +1515,57 @@ class SmartAgentWidget extends HTMLElement {
         }
     }
 
+    escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    formatMessageHtml(text) {
+        const escaped = this.escapeHtml(text || '').replace(/\n/g, '<br />');
+        return escaped.replace(/(https?:\/\/[^\s<>"')]+[^\s<>"').,;!?])/g, (url) => {
+            return `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;word-break:break-word;">${url}</a>`;
+        });
+    }
+
+    async _askAboutOffering(item) {
+        if (!item || (this.chatInput && this.chatInput.disabled)) return;
+        const category = item.entity_type || item.type || 'Item';
+        const q = `Tell me more about ${item.name || 'this ' + category.toLowerCase()}`;
+        const offeringContext = {
+            id: item.id || item.name,
+            name: item.name,
+            entity_type: category,
+            description: item.description || '',
+            image_url: item.image || item.image_url || null,
+            price_min: item.price_min || null,
+            currency: item.currency || '₹',
+            attributes: item.attributes || {}
+        };
+        const priceDetail = item.price_min ? `\n- Pricing: ${(item.currency || '₹')} ${item.price_min}` : '';
+        const promptWithDetails = `${q}\n\n[Inquired ${category}:\n- Name: ${item.name}\n- Category: ${category}\n- Description: ${item.description || 'N/A'}${priceDetail}\n- Specifications: ${JSON.stringify(item.attributes || {})}]`;
+
+        this.openChatWithText('');
+        this.chatInput.value = '';
+        this.addMessage({
+            role: 'user',
+            content: q,
+            offering: offeringContext,
+            product: offeringContext
+        });
+        this.chatInput.disabled = true;
+        this.sendBtn.disabled = true;
+        try {
+            await this.sendMessage(promptWithDetails, offeringContext);
+        } finally {
+            this.chatInput.disabled = false;
+            this.sendBtn.disabled = false;
+        }
+    }
+
     addMessage(msg) {
         this.messages.push(msg);
         const wrapper = document.createElement('div');
@@ -1499,21 +1573,22 @@ class SmartAgentWidget extends HTMLElement {
 
         let avatarHtml = '';
         if (msg.role === 'assistant') {
-            avatarHtml = `<div class="msg-avatar">${this.config?.branding?.avatar_initials || 'AI'}</div>`;
+            avatarHtml = `<div class="msg-avatar">${this.escapeHtml(this.config?.branding?.avatar_initials || 'AI')}</div>`;
         }
 
         let offeringHtml = '';
         const offering = msg.offering || msg.product;
         if (offering) {
             const pType = offering.entity_type || 'Product';
-            const pImg = (offering.image_url || offering.image) ? `<img src="${offering.image_url || offering.image}" class="user-offering-thumb" alt="${offering.name}" onerror="this.remove()" />` : '';
-            const pDesc = offering.description ? `<div class="user-offering-desc">${offering.description}</div>` : '';
+            const pImgUrl = offering.image_url || offering.image || '';
+            const pImg = pImgUrl ? `<img src="${this.escapeHtml(pImgUrl)}" class="user-offering-thumb" alt="${this.escapeHtml(offering.name || '')}" onerror="this.remove()" />` : '';
+            const pDesc = offering.description ? `<div class="user-offering-desc">${this.escapeHtml(offering.description)}</div>` : '';
             offeringHtml = `
                 <div class="user-offering-preview">
                     ${pImg}
                     <div class="user-offering-info">
-                        <span class="user-offering-badge">${pType.toUpperCase()}</span>
-                        <div class="user-offering-title">${offering.name}</div>
+                        <span class="user-offering-badge">${this.escapeHtml(pType.toUpperCase())}</span>
+                        <div class="user-offering-title">${this.escapeHtml(offering.name || '')}</div>
                         ${pDesc}
                     </div>
                 </div>
@@ -1525,7 +1600,7 @@ class SmartAgentWidget extends HTMLElement {
                 ${avatarHtml}
                 <div class="message ${msg.role}">
                     ${offeringHtml}
-                    <div class="message-text">${msg.content}</div>
+                    <div class="message-text">${this.formatMessageHtml(msg.content)}</div>
                 </div>
             </div>
         `;
@@ -1537,21 +1612,91 @@ class SmartAgentWidget extends HTMLElement {
 
     addRichBlocks(blocks) {
         for (const block of blocks) {
-            if (block.type === 'text') {
+            if (block.type === 'text' || block.type === 'summary_confirm') {
                 this.addMessage({ role: 'assistant', content: block.content });
             } else if (block.type === 'chips') {
-                this.addChips(block.options);
+                this.addChips(block.options || []);
+            } else if (block.type === 'stepper') {
+                const container = document.createElement('div');
+                container.className = 'chips';
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = String(block.min ?? 1);
+                input.max = String(block.max ?? 30);
+                input.value = String(block.default ?? block.min ?? 1);
+                input.style.cssText = 'width:76px;padding:6px 8px;border:1px solid #d1d5db;border-radius:8px;margin-right:8px;';
+                const submit = document.createElement('button');
+                submit.className = 'chip';
+                submit.textContent = 'Confirm';
+                submit.addEventListener('click', async () => {
+                    container.remove();
+                    this.addMessage({ role: 'user', content: input.value });
+                    await this.sendMessage(input.value);
+                });
+                container.appendChild(input);
+                container.appendChild(submit);
+                this.messagesEl.appendChild(container);
+            } else if (block.type === 'date_range') {
+                const container = document.createElement('div');
+                container.className = 'chips';
+                const input = document.createElement('input');
+                input.type = 'date';
+                input.style.cssText = 'padding:6px 8px;border:1px solid #d1d5db;border-radius:8px;margin-right:8px;';
+                const submit = document.createElement('button');
+                submit.className = 'chip';
+                submit.textContent = 'Select date';
+                submit.addEventListener('click', async () => {
+                    if (!input.value) return;
+                    container.remove();
+                    this.addMessage({ role: 'user', content: input.value });
+                    await this.sendMessage(input.value);
+                });
+                container.appendChild(input);
+                container.appendChild(submit);
+                this.messagesEl.appendChild(container);
+            } else if (block.type === 'itinerary') {
+                const container = document.createElement('div');
+                container.className = 'rich-offerings';
+                for (const day of (block.days || [])) {
+                    const itemEl = document.createElement('div');
+                    itemEl.className = 'rich-offering-item';
+                    itemEl.style.flexDirection = 'column';
+                    itemEl.style.gap = '4px';
+                    const lines = (day.items || []).map(it =>
+                        '<div style="font-size:12px;margin:4px 0;"><strong>' + (it.time || '') + '</strong>: ' + (it.name || it.id || '') + (it.reason ? ' — ' + it.reason : '') + '</div>'
+                    ).join('');
+                    itemEl.innerHTML = '<h4>Day ' + (day.day || '') + ': ' + (day.title || '') + '</h4>' + lines;
+                    container.appendChild(itemEl);
+                }
+                this.messagesEl.appendChild(container);
             } else if (block.type === 'offerings' || block.type === 'products' || block.type === 'services' || block.type === 'cards') {
                 const container = document.createElement('div');
                 container.className = 'rich-offerings';
                 for (const item of (block.items || [])) {
                     const itemEl = document.createElement('div');
                     itemEl.className = 'rich-offering-item';
-                    const category = (item.entity_type || item.type || 'Product');
-                    const rImg = (item.image || item.image_url) ? '<img src="' + (item.image || item.image_url) + '" alt="' + (item.name || '') + '" loading="lazy" />' : '';
-                    const rDesc = item.description ? '<p>' + item.description + '</p>' : '';
-                    const rPrice = item.price_min ? '<div class="rich-offering-price">From ' + (item.currency || '₹') + ' ' + item.price_min + '</div>' : '';
-                    itemEl.innerHTML = rImg + '<span class="offering-type-tag">' + category.toUpperCase() + '</span><h4>' + (item.name || '') + '</h4>' + rDesc + rPrice;
+                    const category = (item.entity_type || item.type || 'Item');
+                    const imgSrc = item.image || item.image_url || '';
+                    const rImg = imgSrc ? `<img src="${this.escapeHtml(imgSrc)}" alt="${this.escapeHtml(item.name || '')}" loading="lazy" onerror="this.remove()" />` : '';
+                    const rDesc = item.description ? `<p>${this.escapeHtml(item.description)}</p>` : '';
+                    const locLabel = item.location && (item.location.landmark || item.location.address);
+                    const rLoc = locLabel
+                        ? `<div style="font-size:11px;opacity:0.75;margin-top:2px;">${this.escapeHtml(locLabel)}</div>`
+                        : '';
+                    const rPrice = item.price_min
+                        ? `<div class="rich-offering-price">From ${this.escapeHtml(item.currency || '₹')} ${this.escapeHtml(String(item.price_min))}</div>`
+                        : (item.attributes && item.attributes.show_price_on_request ? '<div class="rich-offering-price">Price on request</div>' : '');
+                    const rawUrl = item.url || (item.contact && item.contact.website) || (item.attributes && (item.attributes.url || item.attributes.website)) || '';
+                    const safeUrl = /^https?:\/\//i.test(String(rawUrl)) ? String(rawUrl) : '';
+                    const rLink = safeUrl ? `<a class="offering-ext-link" href="${this.escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">Open link ↗</a>` : '';
+                    itemEl.innerHTML = `${rImg}<div class="rich-offering-body"><span class="offering-type-tag">${this.escapeHtml(category.toUpperCase())}</span><h4>${this.escapeHtml(item.name || '')}</h4>${rDesc}${rLoc}${rPrice}${rLink}</div>`;
+                    const extLink = itemEl.querySelector('.offering-ext-link');
+                    if (extLink) {
+                        extLink.addEventListener('click', (e) => e.stopPropagation());
+                    }
+                    itemEl.addEventListener('click', () => {
+                        this._askAboutOffering(item);
+                    });
                     container.appendChild(itemEl);
                 }
                 this.messagesEl.appendChild(container);
@@ -1601,8 +1746,17 @@ class SmartAgentWidget extends HTMLElement {
         try {
             await fetch(`${this.apiBase}/v1/widget/feedback`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json", "X-Session-Token": this.sessionToken },
-                body: JSON.stringify({ rating, tags: [], trigger: "manual" })
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Widget-Public-Key": this.tenantKey,
+                    "Authorization": `Bearer ${this.sessionToken}`
+                },
+                body: JSON.stringify({
+                    rating,
+                    tags: [],
+                    trigger: "manual",
+                    trace_id: this.lastTraceId || undefined,
+                })
             });
         } catch (e) {
             console.error("Failed to submit feedback", e);
@@ -1612,7 +1766,14 @@ class SmartAgentWidget extends HTMLElement {
     async sendMessage(text, offeringContext = null) {
         try {
             this.showTyping();
-            const payload = { message: text };
+            const payload = {
+                message: text,
+                page_context: {
+                    page_url: window.location.href,
+                    page_title: document.title,
+                    path: window.location.pathname,
+                },
+            };
             if (offeringContext) {
                 payload.offering_context = offeringContext;
                 payload.product_context = offeringContext;
@@ -1635,15 +1796,18 @@ class SmartAgentWidget extends HTMLElement {
 
             const reader = res.body.getReader();
             const decoder = new TextDecoder('utf-8');
+            let sseBuffer = '';
 
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
 
-                const chunk = decoder.decode(value, { stream: true });
-                const lines = chunk.split('\n');
+                sseBuffer += decoder.decode(value, { stream: true });
+                const lines = sseBuffer.split('\n');
+                sseBuffer = lines.pop() || '';
 
-                for (const line of lines) {
+                for (const rawLine of lines) {
+                    const line = rawLine.trimEnd();
                     if (line.startsWith('event: ')) {
                         this.currentEvent = line.substring(7).trim();
                     } else if (line.startsWith('data: ')) {
@@ -1654,12 +1818,13 @@ class SmartAgentWidget extends HTMLElement {
                             const data = JSON.parse(dataStr);
 
                             if (this.currentEvent === 'status') {
-                                this.chatStatusEl.textContent = data.text || data.node;
+                                this.chatStatusEl.textContent = data.text || data.node || '';
                             } else if (this.currentEvent === 'blocks') {
                                 this.hideTyping();
                                 this.chatStatusEl.textContent = '';
-                                this.addRichBlocks(data.blocks);
+                                this.addRichBlocks(data.blocks || []);
                             } else if (this.currentEvent === 'done') {
+                                this.lastTraceId = data.trace_id || null;
                                 this.hideTyping();
                                 this.chatStatusEl.textContent = '';
                             }

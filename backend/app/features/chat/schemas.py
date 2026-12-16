@@ -104,6 +104,7 @@ class ChatRequest(BaseModel):
     offering_context: dict[str, Any] | None = None
     product_context: dict[str, Any] | None = None
     service_context: dict[str, Any] | None = None
+    page_context: dict[str, Any] | None = None
 
 
 class PlaygroundRequest(BaseModel):
@@ -116,6 +117,24 @@ class PlaygroundRequest(BaseModel):
     offering_context: dict[str, Any] | None = None
     product_context: dict[str, Any] | None = None
     card_context: dict[str, Any] | None = None
+    page_context: dict[str, Any] | None = None
+
+
+class TeaserRequest(BaseModel):
+    """Payload for generating a page-aware proactive teaser message."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    page_url: str | None = Field(default=None, max_length=2048)
+    page_title: str | None = Field(default=None, max_length=512)
+    section: str | None = Field(default=None, max_length=256)
+    heading: str | None = Field(default=None, max_length=512)
+
+
+class TeaserResponse(BaseModel):
+    """Proactive greeting bubble text for the widget."""
+
+    text: str
 
 
 class TurnContactAction(BaseModel):
@@ -148,6 +167,7 @@ class TurnResultV2(BaseModel):
 
     conversation_id: str
     message_id: str
+    trace_id: str | None = None
     text_content: str
     blocks: list[dict[str, Any]] = Field(default_factory=list)
     contact_actions: list[TurnContactAction] = Field(default_factory=list)

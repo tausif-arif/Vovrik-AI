@@ -32,6 +32,14 @@ class VectorHit:
     score: float
 
 
+@dataclass(frozen=True)
+class CatalogHit:
+    """One catalog item neighbour returned from Pinecone."""
+
+    item_id: str
+    score: float
+
+
 class VectorStore:
     """Queries and upserts against one Pinecone index."""
 
@@ -113,6 +121,49 @@ class VectorStore:
                 "/vectors/delete",
                 {"namespace": self.namespace(tenant_id), "ids": batch},
             )
+
+    async def query_catalog(
+        self,
+        vector: list[float],
+        tenant_id: str,
+        *,
+        entity_type: str | None = None,
+        top_k: int = DEFAULT_CANDIDATES,
+    ) -> list[CatalogHit]:
+        """Nearest catalog items for this tenant only."""
+        flt: dict = {"kind": {"$eq": "catalog"}}
+        if entity_type:
+            flt["entity_type"] = {"$eq": entity_type.lower()}
+        response = await self._post(
+            "/query",
+            {
+                "namespace": self.namespace(tenant_id),
+                "vector": vector,
+                "topK": top_k,
+                "filter": flt,
+                "includeMetadata": True,
+            },
+        )
+        matches = response.get("matches") or []
+        return [
+            CatalogHit(
+                item_id=str((match.get("metadata") or {}).get("item_id") or ""),
+                score=float(match.get("score") or 0.0),
+            )
+            for match in matches
+            if (match.get("metadata") or {}).get("item_id")
+        ]
+
+    async def delete_catalog_items(self, tenant_id: str, item_ids: list[str]) -> None:
+        """Remove catalog item vectors by prefixed id."""
+        prefixed = [f"cat:{iid}" for iid in item_ids if iid]
+        if not prefixed:
+            return
+        try:
+            await self.delete_by_ids(tenant_id, prefixed)
+        except LLMUnavailable as exc:
+            if "Namespace not found" not in str(exc):
+                raise
 
     async def delete_document(self, tenant_id: str, document_id: str) -> None:
         """Remove a document's vectors by metadata filter.

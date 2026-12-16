@@ -299,6 +299,16 @@ class TenantService:
         name_words = business_name.split()
         avatar_initials = "".join([w[0] for w in name_words[:2]]).upper() if name_words else "AI"
 
+        from app.agent.task_flows import build_dynamic_task_flows
+        from app.features.catalog.service import build_search_text, sync_catalog_embeddings
+
+        dynamic_flows = dict(payload.task_flows or {})
+        if not dynamic_flows and payload.customer_tasks:
+            dynamic_flows = build_dynamic_task_flows(
+                payload.customer_tasks,
+                payload.required_information,
+            )
+
         merged_settings = {
             **existing_settings,
             "business_name": business_name,
@@ -313,6 +323,7 @@ class TenantService:
             },
             "chips": quick_action_items,
             "customer_tasks": payload.customer_tasks or [],
+            "task_flows": dynamic_flows,
             "actions": valid_actions,
             "contact_actions": valid_actions,
             "home_blocks": home_blocks,
@@ -321,6 +332,7 @@ class TenantService:
         tenant.settings = merged_settings
 
         # 4. Insert discovered offerings into CatalogItem
+        created_catalog_items: list[CatalogItem] = []
         for i, item in enumerate(raw_offerings):
             name = str(item.get("name") or f"Offering {i+1}").strip()
             raw_slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50]
@@ -328,9 +340,11 @@ class TenantService:
             entity_type = str(item.get("type") or "offering").strip()
             desc = str(item.get("description") or "").strip()
             attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+            loc = item.get("location") if isinstance(item.get("location"), dict) else {}
+            contact = item.get("contact") if isinstance(item.get("contact"), dict) else {}
             price_state = item.get("price_state")
             if price_state not in ("live", "on_request", "unknown", "stale"):
-                price_state = "on_request"
+                price_state = "unknown"
 
             media = []
             if item.get("image_url") and isinstance(item.get("image_url"), str):
@@ -343,15 +357,35 @@ class TenantService:
                 entity_type=entity_type,
                 description=desc,
                 attributes=attrs,
+                location=loc,
+                contact=contact,
                 price_state=price_state,
                 availability_state="available",
                 media=media,
                 source={"source_url": payload.source_url or payload.website_url or "onboarding"},
                 status="active",
                 is_published=True,
-                search_text=f"{name} {desc} {json.dumps(attrs)}",
+                search_text=build_search_text(
+                    name=name,
+                    headline=None,
+                    description=desc,
+                    tags=[],
+                    attributes=attrs,
+                    entity_type=entity_type,
+                    location=loc,
+                ),
             )
             self.session.add(catalog_item)
+            created_catalog_items.append(catalog_item)
+
+        if created_catalog_items and request is not None:
+            await self.session.flush()
+            await sync_catalog_embeddings(
+                created_catalog_items,
+                tenant_id,
+                getattr(request.app.state, "embeddings", None),
+                getattr(request.app.state, "vectors", None),
+            )
 
         # 5. Create or update active DomainProfile
         raw_tasks = payload.customer_tasks if isinstance(payload.customer_tasks, list) else []
@@ -454,21 +488,33 @@ class TenantService:
                 is_production=is_prod,
             )
             self.session.add(new_key)
-            raw_api_key = issued_raw
-            api_key_str = issued_raw
+            raw_api_key = issued_raw.full_key
+            api_key_str = issued_raw.full_key
 
-        # 8. Register allowed origin if website URL is given
-        if payload.website_url or payload.source_url:
-            raw_url = payload.website_url or payload.source_url or ""
-            clean_origin = raw_url.strip().rstrip("/")
-            if clean_origin.startswith("http://") or clean_origin.startswith("https://"):
-                existing_domain = await self.repo.get_domain_by_origin(tenant_id, clean_origin)
-                if not existing_domain:
-                    await self.repo.add_domain(
-                        tenant_id=tenant_id,
-                        origin=clean_origin,
-                        is_widget_origin=True,
-                    )
+        # 8. Register website origin + admin preview origin cleanly
+        origins_to_register: list[str] = []
+        raw_site = payload.website_url or payload.source_url or ""
+        norm_site = normalise_origin(raw_site)
+        if norm_site:
+            origins_to_register.append(norm_site)
+        if request is not None:
+            norm_req = normalise_origin(request.headers.get("origin"))
+            if norm_req and norm_req not in origins_to_register:
+                origins_to_register.append(norm_req)
+        if settings and hasattr(settings, "cors_default_origins"):
+            for admin_origin in settings.cors_default_origins:
+                norm_admin = normalise_origin(admin_origin)
+                if norm_admin and norm_admin not in origins_to_register:
+                    origins_to_register.append(norm_admin)
+
+        for allowed_origin in origins_to_register:
+            existing_domain = await self.repo.get_domain_by_origin(tenant_id, allowed_origin)
+            if not existing_domain:
+                await self.repo.add_domain(
+                    tenant_id=tenant_id,
+                    origin=allowed_origin,
+                    is_widget_origin=True,
+                )
 
         await self.session.flush()
 

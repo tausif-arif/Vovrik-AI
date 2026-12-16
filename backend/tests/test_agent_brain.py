@@ -412,3 +412,183 @@ class TestSlotMachineOrdering:
             "Optional slots should not block result. "
             f"Got missing slot: {missing}"
         )
+
+
+def test_generic_tenant_does_not_leak_unrelated_vertical_flows():
+    """Event or general configured tenants must not inherit tourism/steel flows."""
+    flows = get_task_flows({"business_type": "event"})
+    assert flows == {}
+
+
+def test_build_dynamic_task_flows_from_discovered_tasks():
+    from app.agent.task_flows import build_dynamic_task_flows
+
+    flows = build_dynamic_task_flows(
+        ["Register Pass", "Find Nearby Stay"],
+        {"Register Pass": ["pass_type", "quantity", "visit_date"]},
+    )
+    assert "register_pass" in flows
+    assert flows["register_pass"]["required_slots"] == ["pass_type", "quantity", "visit_date"]
+    assert flows["register_pass"]["slots"]["quantity"]["type"] == "number"
+    assert flows["register_pass"]["slots"]["visit_date"]["type"] == "date_range"
+    assert "find_nearby_stay" not in flows
+
+
+@pytest.mark.asyncio
+async def test_evaluate_node_never_emits_fake_phone_and_records_zero_result():
+    from app.agent.graph import evaluate_node
+
+    understanding = UserUnderstanding(
+        intent=Intent(primary_intent="ask_knowledge"),
+        needs_tools=True,
+    )
+    state = {
+        "understanding": understanding,
+        "tool_results": [
+            {"tool": "search_knowledge", "result": "No relevant knowledge found."}
+        ],
+        "tenant_config": {"business_name": "Sunburn Event"},
+        "contact_actions": [],
+        "zero_results_streak": 0,
+        "steps_this_turn": 2,
+        "trace_meta": {},
+    }
+    out = await evaluate_node(state, {})
+    assert out["contact_actions"] == []
+    assert out["trace_meta"]["zero_result"] is True
+    assert out["trace_meta"]["retrieval_hits"] == 0
+
+
+def test_all_required_filled_rejects_unconfigured_or_empty_tasks():
+    from app.agent.graph import _all_required_filled
+
+    assert _all_required_filled("register_now", {}, {"business_type": "event"}) is False
+    assert _all_required_filled("plan_visit", {}, {}) is False
+    assert _all_required_filled("plan_visit", {"interests": ["culture"], "days": 2}, {}) is True
+
+
+@pytest.mark.asyncio
+async def test_understand_node_clears_stale_task_and_blocks_invented_trigger():
+    from app.agent.graph import understand_node
+
+    cfg = _make_config(
+        {
+            "intent": {
+                "primary_intent": "task_trigger",
+                "triggered_task": "register_now",
+                "search_query": "Golden Pagoda Marathon 2027 registration",
+            },
+            "needs_tools": False,
+        }
+    )
+    state = _base_state(
+        "Register now",
+        active_task="register_now",
+        slot_state={"stale": "value"},
+    )
+    state["tenant_config"] = {
+        "business_name": "Golden Pagoda Marathon 2027",
+        "business_type": "event",
+    }
+
+    out = await understand_node(state, cfg)
+    assert out["active_task"] is None
+    assert out["slot_state"] == {}
+    assert out["understanding"].intent.primary_intent == "ask_knowledge"
+    assert out["understanding"].needs_tools is True
+
+
+@pytest.mark.asyncio
+async def test_retrieve_node_uses_search_query_and_handles_capture_lead(monkeypatch):
+    from app.agent import graph as graph_mod
+
+    captured_queries: list[str] = []
+
+    async def fake_search_knowledge(query: str, config: dict) -> str:
+        captured_queries.append(query)
+        return "Register online at https://example.com/register"
+
+    async def fake_search_catalog(**kwargs) -> list[dict]:
+        return []
+
+    monkeypatch.setattr(graph_mod, "search_knowledge", fake_search_knowledge)
+    monkeypatch.setattr(graph_mod, "search_catalog", fake_search_catalog)
+
+    state_search = _base_state("i want refgistrtion")
+    state_search["understanding"] = UserUnderstanding(
+        intent=Intent(
+            primary_intent="ask_knowledge",
+            search_query="Golden Pagoda Marathon 2027 registration fees link",
+        ),
+        needs_tools=True,
+    )
+    out_search = await graph_mod.retrieve_node(state_search, _make_config({}))
+    assert captured_queries == ["Golden Pagoda Marathon 2027 registration fees link"]
+    assert out_search["tool_results"][0]["tool"] == "search_knowledge"
+
+    state_lead = _base_state("Please register me for 10K")
+    state_lead["understanding"] = UserUnderstanding(
+        intent=Intent(
+            primary_intent="capture_lead",
+            slot_values={"name": "Amit", "interest": "10K"},
+        ),
+        needs_tools=True,
+    )
+    out_lead = await graph_mod.retrieve_node(state_lead, _make_config({}))
+    assert out_lead["tool_results"][0]["tool"] == "capture_lead"
+    assert out_lead["tool_results"][0]["result"]["lead_captured"] is False
+
+
+@pytest.mark.asyncio
+async def test_crawl_and_extract_preserves_anchor_links(monkeypatch):
+    from app.features.knowledge.service import KnowledgeService
+    from app.features.knowledge import service as knowledge_svc
+
+    class FakeResp:
+        def __init__(self, status_code: int, text: str) -> None:
+            self.status_code = status_code
+            self.text = text
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def get(self, url: str, follow_redirects: bool = True) -> FakeResp:
+            if "sitemap" in url:
+                return FakeResp(404, "")
+            return FakeResp(
+                200,
+                "<html><body><h1>Golden Pagoda Marathon 2027</h1>"
+                '<a href="/register">Register Now</a></body></html>',
+            )
+
+    monkeypatch.setattr(knowledge_svc.httpx, "AsyncClient", FakeClient)
+
+    svc = KnowledgeService(session=AsyncMock())
+    result = await svc.crawl_and_extract("https://example.com/", llm=None)
+    assert "Register Now (https://example.com/register)" in result["knowledge"]
+
+
+def test_build_dynamic_task_flows_skips_external_registration_kyc_forms():
+    from app.agent.task_flows import build_dynamic_task_flows
+
+    flows = build_dynamic_task_flows(
+        ["Register for Marathon", "Ask Callback"],
+        {
+            "Register for Marathon": ["full_name", "email", "age", "gender", "race_category"],
+            "Ask Callback": ["name", "phone"],
+        },
+    )
+    assert "register_for_marathon" not in flows
+    assert "ask_callback" in flows
+    assert flows["ask_callback"]["required_slots"] == ["name", "phone"]

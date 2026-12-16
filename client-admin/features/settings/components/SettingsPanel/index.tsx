@@ -1,20 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Key, Plus, Loader2, Copy, Check, Smartphone } from "lucide-react";
+import { Key, Plus, Loader2, Copy, Check, Smartphone, Globe, Trash2 } from "lucide-react";
 import * as Tabs from "@radix-ui/react-tabs";
-import { useSettingsApiKeysQuery } from "../../query/queries";
-import { useCreateApiKeyMutation } from "../../query/mutations";
+import { useSettingsApiKeysQuery, useSettingsDomainsQuery } from "../../query/queries";
+import { useCreateApiKeyMutation, useAddDomainMutation, useDeleteDomainMutation } from "../../query/mutations";
 import WhatsAppScreen from "../../../whatsapp";
 
 export default function SettingsPanel() {
   const [newKey, setNewKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [newOrigin, setNewOrigin] = useState("");
 
   const { data: keys = [], isLoading } = useSettingsApiKeysQuery();
+  const { data: domains = [], isLoading: isDomainsLoading } = useSettingsDomainsQuery();
   const createKeyMutation = useCreateApiKeyMutation((generatedKey) => {
     setNewKey(generatedKey);
   });
+  const addDomainMutation = useAddDomainMutation(() => setNewOrigin(""));
+  const deleteDomainMutation = useDeleteDomainMutation();
 
   const widgetKeys = keys.filter((k) => k.key_type === "widget_public");
 
@@ -39,6 +43,13 @@ export default function SettingsPanel() {
           >
             <Key className="h-3.5 w-3.5 text-primary" />
             <span>API & Embed Keys</span>
+          </Tabs.Trigger>
+          <Tabs.Trigger
+            value="domains"
+            className="flex shrink-0 items-center gap-2 rounded-sm px-3 py-2 text-left text-xs font-semibold text-body transition-colors hover:bg-canvas-soft hover:text-ink data-[state=active]:bg-canvas-soft-2 data-[state=active]:text-ink cursor-pointer"
+          >
+            <Globe className="h-3.5 w-3.5 text-primary" />
+            <span>Allowed Domains</span>
           </Tabs.Trigger>
           <Tabs.Trigger
             value="whatsapp"
@@ -118,15 +129,81 @@ export default function SettingsPanel() {
 
             <div className="rounded-lg bg-canvas border border-hairline p-5 mt-6">
               <h3 className="text-xs font-bold text-ink">Installation Code Snippet</h3>
-              <p className="text-[11px] text-body mt-0.5">Embed on any HTML page:</p>
+              <p className="text-[11px] text-body mt-0.5">Embed on any HTML page (and register the site domain in Allowed Domains):</p>
               <pre className="mt-2 overflow-x-auto rounded-sm bg-canvas-soft border border-hairline p-3 font-mono text-[11px] text-ink leading-relaxed">
 {`<script
-  src="https://aqvyn.com/widget.js"
-  data-agent-key="YOUR_WIDGET_KEY"
+  src="${typeof window !== "undefined" ? window.location.origin : "https://your-widget-host"}/widget.js"
+  data-tenant="${newKey || "YOUR_WIDGET_PUBLIC_KEY"}"
+  data-api="http://localhost:8000"
   async
 ></script>`}
               </pre>
             </div>
+          </Tabs.Content>
+
+          <Tabs.Content value="domains" className="max-w-2xl space-y-6">
+            <div>
+              <h2 className="text-base font-bold text-ink">Allowed Website Origins</h2>
+              <p className="mt-0.5 text-xs text-body">
+                Only registered origins (for example, https://youreventsite.com) are allowed to boot the public widget.
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newOrigin.trim()) return;
+                addDomainMutation.mutate(newOrigin.trim());
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="url"
+                value={newOrigin}
+                onChange={(e) => setNewOrigin(e.target.value)}
+                placeholder="https://client-website.com"
+                className="flex-1 h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink"
+                required
+              />
+              <button
+                type="submit"
+                disabled={addDomainMutation.isPending || !newOrigin.trim()}
+                className="flex items-center gap-1.5 rounded-sm bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {addDomainMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                <span>Add Origin</span>
+              </button>
+            </form>
+
+            {isDomainsLoading ? (
+              <div className="flex justify-center p-8">
+                <Loader2 className="h-6 w-6 animate-spin text-mute" />
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {domains.map((dom) => (
+                  <div key={dom.id} className="flex justify-between items-center p-3.5 bg-canvas border border-hairline rounded-lg">
+                    <div>
+                      <p className="text-xs font-mono font-semibold text-ink">{dom.origin}</p>
+                      <p className="text-[10px] text-mute mt-0.5">Widget origin allowed</p>
+                    </div>
+                    <button
+                      onClick={() => deleteDomainMutation.mutate(dom.id)}
+                      disabled={deleteDomainMutation.isPending}
+                      className="p-1.5 text-mute hover:text-error transition-colors cursor-pointer"
+                      title="Remove origin"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {domains.length === 0 && (
+                  <div className="p-6 rounded-lg bg-canvas border border-hairline text-center text-xs text-mute">
+                    No website origins registered yet. Add the client website URL above before embedding.
+                  </div>
+                )}
+              </div>
+            )}
           </Tabs.Content>
 
           <Tabs.Content value="whatsapp" className="max-w-4xl space-y-6">

@@ -47,6 +47,7 @@ export default function OnboardingWizard() {
   const [chips, setChips] = useState<string[]>(["Request Quote", "View Products"]);
   const [offerings, setOfferings] = useState<OfferingItem[]>([]);
   const [customerTasks, setCustomerTasks] = useState<any[]>([]);
+  const [requiredInformation, setRequiredInformation] = useState<Record<string, any>>({});
   const [actions, setActions] = useState<ActionItem[]>([]);
   const [potentialIssues, setPotentialIssues] = useState<string[]>([]);
   const [crawledPages, setCrawledPages] = useState<CrawledPage[]>([]);
@@ -106,6 +107,7 @@ export default function OnboardingWizard() {
         setChips(data.chips && data.chips.length > 0 ? data.chips : ["Request Quote", "View Products"]);
         setOfferings(data.offerings || []);
         setCustomerTasks(data.customer_tasks || []);
+        setRequiredInformation(data.required_information || {});
         setActions(data.actions || []);
         setPotentialIssues(data.potential_issues || []);
         setCrawledPages(data.crawled_pages || [{ path: "/", url: url || "uploaded_doc", status: "indexed" }]);
@@ -196,6 +198,7 @@ export default function OnboardingWizard() {
         chips: chips || [],
         offerings: offerings || [],
         customer_tasks: customerTasks || [],
+        required_information: requiredInformation || {},
         actions: actions || [],
         knowledge_text: knowledgeText,
         source_url: url || (file ? file.name : "upload"),
@@ -715,14 +718,15 @@ export default function OnboardingWizard() {
                 <pre className="font-mono text-xs text-ink bg-canvas-soft-2 p-4 rounded-sm border border-hairline overflow-x-auto leading-relaxed">
 {`<script
   src="${typeof window !== "undefined" ? window.location.origin : ""}/widget.js"
-  data-api-key="${apiKey || "your_api_key"}"
+  data-tenant="${apiKey || "your_api_key"}"
+  data-api="http://localhost:8000"
   async
 ></script>`}
                 </pre>
                 <button
                   type="button"
                   onClick={() => {
-                    const snippet = `<script src="${typeof window !== "undefined" ? window.location.origin : ""}/widget.js" data-api-key="${apiKey || "your_api_key"}" async></script>`;
+                    const snippet = `<script src="${typeof window !== "undefined" ? window.location.origin : ""}/widget.js" data-tenant="${apiKey || "your_api_key"}" data-api="http://localhost:8000" async></script>`;
                     navigator.clipboard.writeText(snippet);
                     setCopiedSnippet(true);
                     setTimeout(() => setCopiedSnippet(false), 2000);

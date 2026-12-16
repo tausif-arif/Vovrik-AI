@@ -18,13 +18,17 @@ Coordinates:
 
 from __future__ import annotations
 
+import hashlib
+import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from fastapi import Request, Response
 from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import graph
@@ -40,6 +44,8 @@ from app.features.chat.schemas import (
     MessageResponse,
     PlaygroundRequest,
     StreamEvent,
+    TeaserRequest,
+    TeaserResponse,
     TurnContactAction,
     TurnResultV2,
     WidgetConfigResponse,
@@ -51,7 +57,9 @@ from app.integrations.metrics import RATE_LIMITED as RATE_LIMITED_METRIC
 from app.llm.router import LLMRouter
 from app.logging import get_logger
 from app.models.tenant import Tenant
+from app.models.tracing import ContentGap, ToolCall, UsageRecord
 from app.services import conversations as legacy_conversations
+from app.services import trace_recorder
 from app.services.tenants import ResolvedWidgetTenant
 from app.services.widget_sessions import (
     WidgetSession,
@@ -119,6 +127,20 @@ class ChatService:
         """Return the presentation configuration for the customer's chat widget."""
         return WidgetConfigResponse(widget=build_widget_config(tenant))
 
+    def build_teaser(self, tenant: Tenant, payload: TeaserRequest) -> TeaserResponse:
+        """Return a page-aware proactive greeting teaser driven by tenant config."""
+        settings = tenant.settings or {}
+        greeting = (settings.get("greeting") or "").strip()
+        biz_name = settings.get("business_name") or tenant.name
+        page_label = (payload.section or payload.heading or payload.page_title or "").strip()
+        if greeting:
+            return TeaserResponse(text=greeting)
+        if page_label:
+            return TeaserResponse(
+                text=f"Hi! Looking at {page_label[:60]}? Ask me anything about {biz_name}."
+            )
+        return TeaserResponse(text=f"Hi! Ask me anything about {biz_name}.")
+
     # -------------------------------------------------------------------------
     # Conversational Turn Execution & SSE Streaming
     # -------------------------------------------------------------------------
@@ -172,23 +194,28 @@ class ChatService:
             elif msg.role == "assistant":
                 lc_messages.append(AIMessage(content=msg.content))
 
-        # Give the AI graph the raw message including full product/service context
+        # Keep sanitized text as the user turn so untrusted browser context tags cannot inject facts
         if lc_messages:
-            lc_messages[-1] = HumanMessage(content=payload.message)
+            lc_messages[-1] = HumanMessage(content=user_display)
 
         # 5. Commit user message to database so visitor input survives any downstream outage
         await self.session.commit()
         await set_tenant(self.session, str(tenant.id))
 
-        # 6. Build initial graph state
-        initial_tool_results = self._extract_initial_tool_context(payload)
+        # 6. Build initial graph state (verify offering context IDs against Postgres)
+        initial_tool_results = await self._extract_initial_tool_context(
+            payload.offering_context or payload.product_context or payload.service_context,
+            tenant.id,
+        )
         conv_state = conversation.state or {}
         task_state = conv_state.get("task_state", {})
 
         initial_state = {
             "tenant_id": str(tenant.id),
             "session_id": str(widget_session.session_id),
+            "conversation_id": str(conversation.id),
             "tenant_config": tenant_settings,
+            "page_context": payload.page_context,
             "messages": lc_messages,
             "memory": MemorySummary(),
             "understanding": None,
@@ -201,6 +228,7 @@ class ChatService:
             "skip_generate": False,
             "final_response": None,
             "contact_actions": [],
+            "trace_meta": {},
             "steps_this_turn": 0,
             "zero_results_streak": 0,
         }
@@ -209,6 +237,7 @@ class ChatService:
             "configurable": {
                 "session": self.session,
                 "tenant_id": str(tenant.id),
+                "conversation_id": str(conversation.id),
                 "tenant_config": tenant_settings,
                 "embeddings": getattr(request.app.state, "embeddings", None),
                 "vectors": getattr(request.app.state, "vectors", None),
@@ -223,6 +252,8 @@ class ChatService:
             graph_config=graph_config,
             conversation_id=conversation.id,
             tenant_id=tenant.id,
+            user_message=user_display,
+            is_internal=False,
         )
 
     async def stream_playground_turn(
@@ -282,23 +313,18 @@ class ChatService:
                 lc_messages.append(AIMessage(content=msg.content))
 
         if lc_messages:
-            lc_messages[-1] = HumanMessage(content=payload.message)
+            lc_messages[-1] = HumanMessage(content=user_display)
 
         await self.session.commit()
         await set_tenant(self.session, str(tenant.id))
 
-        # 4. Context & Graph state
-        initial_tool_results = []
+        # 4. Context & Graph state (verify offering context IDs against Postgres)
         offering_ctx = (
             payload.offering_context
             or payload.product_context
             or payload.card_context
         )
-        if offering_ctx and isinstance(offering_ctx, dict):
-            initial_tool_results.append({
-                "tool": "search_catalog",
-                "result": [offering_ctx],
-            })
+        initial_tool_results = await self._extract_initial_tool_context(offering_ctx, tenant.id)
 
         conv_state = conversation.state or {}
         task_state = conv_state.get("task_state", {})
@@ -306,7 +332,9 @@ class ChatService:
         initial_state = {
             "tenant_id": str(tenant.id),
             "session_id": f"playground-{conversation_id}",
+            "conversation_id": str(conversation.id),
             "tenant_config": tenant_settings,
+            "page_context": payload.page_context,
             "messages": lc_messages,
             "memory": MemorySummary(),
             "understanding": None,
@@ -319,6 +347,7 @@ class ChatService:
             "skip_generate": False,
             "final_response": None,
             "contact_actions": [],
+            "trace_meta": {},
             "steps_this_turn": 0,
             "zero_results_streak": 0,
         }
@@ -327,6 +356,7 @@ class ChatService:
             "configurable": {
                 "session": self.session,
                 "tenant_id": str(tenant.id),
+                "conversation_id": str(conversation.id),
                 "tenant_config": tenant_settings,
                 "embeddings": getattr(request.app.state, "embeddings", None),
                 "vectors": getattr(request.app.state, "vectors", None),
@@ -340,6 +370,8 @@ class ChatService:
             graph_config=graph_config,
             conversation_id=conversation_id,
             tenant_id=tenant.id,
+            user_message=user_display,
+            is_internal=True,
         )
 
     async def _stream_graph_generator(
@@ -348,9 +380,12 @@ class ChatService:
         graph_config: dict[str, Any],
         conversation_id: uuid.UUID,
         tenant_id: uuid.UUID,
+        user_message: str = "",
+        is_internal: bool = False,
     ) -> AsyncIterator[str]:
         """Generator yielding SSE frames as LangGraph executes."""
         await set_tenant(self.session, str(tenant_id))
+        started = time.perf_counter()
 
         yield StreamEvent(event="status", data={"text": "Thinking..."}).to_sse()
 
@@ -361,8 +396,27 @@ class ChatService:
                     if state_update:
                         final_state.update(state_update)
                     yield StreamEvent(event="status", data={"node": node_name}).to_sse()
-        except Exception:
+        except Exception as exc:
             logger.error("graph_stream_failed", exc_info=True)
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            try:
+                await trace_recorder.record_turn(
+                    self.session,
+                    tenant_id=tenant_id,
+                    conversation_id=conversation_id,
+                    session_id=str(initial_state.get("session_id") or ""),
+                    user_message=user_message,
+                    response_content=None,
+                    provider="unknown",
+                    model="",
+                    status="failed",
+                    latency_ms_total=elapsed_ms,
+                    error_code=type(exc).__name__,
+                    error_message=str(exc)[:500],
+                )
+                await self.session.commit()
+            except Exception:
+                await self.session.rollback()
             yield StreamEvent(
                 event="error",
                 data={"message": "Something went wrong. Please try again."},
@@ -387,8 +441,101 @@ class ChatService:
         yield StreamEvent(event="blocks", data={"blocks": blocks}).to_sse()
 
         text_content = self._blocks_to_text(blocks)
+        first_token_ms = int((time.perf_counter() - started) * 1000)
         if text_content:
             yield StreamEvent(event="delta", data={"text": text_content}).to_sse()
+
+        total_ms = int((time.perf_counter() - started) * 1000)
+        trace_meta = final_state.get("trace_meta") or {}
+        understanding_obj = final_state.get("understanding")
+        understanding_dict = (
+            understanding_obj.model_dump(mode="json")
+            if hasattr(understanding_obj, "model_dump")
+            else None
+        )
+        in_tok = int(trace_meta.get("input_tokens", 0) or 0)
+        out_tok = int(trace_meta.get("output_tokens", 0) or 0)
+        cost_val = float(trace_meta.get("cost_usd", 0.0) or 0.0)
+        provider_name = str(trace_meta.get("provider") or "unknown")
+        model_name = str(trace_meta.get("model") or "")
+        retrieval_hits = int(trace_meta.get("retrieval_hits", 0) or 0)
+        zero_result = bool(trace_meta.get("zero_result", False))
+
+        trace = await trace_recorder.record_turn(
+            self.session,
+            tenant_id=tenant_id,
+            conversation_id=conversation_id,
+            session_id=str(initial_state.get("session_id") or ""),
+            user_message=user_message,
+            response_content=text_content or None,
+            provider=provider_name,
+            model=model_name,
+            status="completed",
+            latency_ms_total=total_ms,
+            latency_ms_first_token=first_token_ms,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost_val,
+            steps=int(final_state.get("steps_this_turn", 0) or 0),
+            retrieval_hits=retrieval_hits,
+            zero_result=zero_result,
+            understanding=understanding_dict,
+        )
+
+        # Persist tool calls and usage accounting in the same transaction
+        for idx, tc in enumerate(trace_meta.get("tool_calls") or [], start=1):
+            parsed_ids: list[uuid.UUID] = []
+            for raw_id in tc.get("result_ids") or []:
+                try:
+                    parsed_ids.append(uuid.UUID(str(raw_id)))
+                except (ValueError, TypeError):
+                    continue
+            self.session.add(
+                ToolCall(
+                    id=uuid.uuid4(),
+                    tenant_id=tenant_id,
+                    trace_id=trace.id,
+                    step=idx,
+                    tool_name=str(tc.get("tool") or "unknown")[:64],
+                    arguments=tc.get("arguments") or {},
+                    result_count=tc.get("result_count"),
+                    result_ids=parsed_ids,
+                    ok=bool(tc.get("ok", True)),
+                    latency_ms=tc.get("latency_ms"),
+                )
+            )
+            trace.tool_calls_count += 1
+
+        if in_tok > 0 or out_tok > 0:
+            self.session.add(
+                UsageRecord(
+                    id=uuid.uuid4(),
+                    tenant_id=tenant_id,
+                    trace_id=trace.id,
+                    conversation_id=conversation_id,
+                    provider=provider_name[:16],
+                    model=model_name[:128] or "unknown",
+                    purpose="compose",
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    cost_usd=Decimal(str(round(cost_val, 6))),
+                    latency_ms=total_ms,
+                )
+            )
+
+        if zero_result and not is_internal and user_message.strip():
+            intent_str = (
+                understanding_obj.intent.primary_intent
+                if understanding_obj is not None
+                else None
+            )
+            await self._record_content_gap(
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                trace_id=trace.id,
+                query=user_message,
+                intent=intent_str,
+            )
 
         # Persist assistant's reply and updated task state in database
         conv = await self.repo.get_conversation(tenant_id, conversation_id)
@@ -397,6 +544,7 @@ class ChatService:
             conversation_id=conversation_id,
             role="assistant",
             content=text_content or "(rich response)",
+            trace_id=trace.id,
         )
 
         new_task_state = {
@@ -423,6 +571,7 @@ class ChatService:
             data=TurnResultV2(
                 conversation_id=str(conversation_id),
                 message_id=str(assistant_msg.id),
+                trace_id=str(trace.id),
                 text_content=text_content,
                 blocks=blocks,
                 contact_actions=norm_contact_actions,
@@ -537,16 +686,72 @@ class ChatService:
                 cleaned = cleaned.split(marker)[0].strip()
         return cleaned or raw_message
 
-    def _extract_initial_tool_context(self, payload: ChatRequest) -> list[dict[str, Any]]:
-        """Extract explicit offering/product contexts into initial tool results."""
-        offering_ctx = (
-            payload.offering_context
-            or payload.product_context
-            or payload.service_context
+    async def _extract_initial_tool_context(
+        self, offering_ctx: dict[str, Any] | None, tenant_id: uuid.UUID
+    ) -> list[dict[str, Any]]:
+        """Resolve an untrusted browser offering context strictly by verified DB lookup."""
+        if not offering_ctx or not isinstance(offering_ctx, dict):
+            return []
+        raw_id = offering_ctx.get("id") or offering_ctx.get("item_id")
+        if not raw_id:
+            return []
+        try:
+            item_uuid = uuid.UUID(str(raw_id))
+        except (ValueError, TypeError):
+            return []
+
+        db_items = await self.repo.get_catalog_items_for_hydration(tenant_id, [item_uuid])
+        row = db_items.get(str(item_uuid))
+        if row is None:
+            return []
+
+        from app.agent.tools import _format_catalog_row
+
+        return [{"tool": "search_catalog", "result": [_format_catalog_row(row)]}]
+
+    async def _record_content_gap(
+        self,
+        *,
+        tenant_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        trace_id: uuid.UUID,
+        query: str,
+        intent: str | None = None,
+    ) -> None:
+        """Record or increment an unanswered customer question for the Train -> Gaps inbox."""
+        normalised = " ".join(query.lower().split())
+        if not normalised:
+            return
+        query_hash = hashlib.sha256(normalised.encode()).hexdigest()
+
+        existing = await self.session.execute(
+            select(ContentGap).where(
+                ContentGap.tenant_id == tenant_id,
+                ContentGap.query_hash == query_hash,
+            )
         )
-        if offering_ctx and isinstance(offering_ctx, dict):
-            return [{"tool": "search_catalog", "result": [offering_ctx]}]
-        return []
+        found = existing.scalar_one_or_none()
+        now = datetime.now(UTC)
+        if found is not None:
+            found.occurrences += 1
+            found.last_seen_at = now
+            found.trace_id = trace_id
+        else:
+            self.session.add(
+                ContentGap(
+                    id=uuid.uuid4(),
+                    tenant_id=tenant_id,
+                    trace_id=trace_id,
+                    conversation_id=conversation_id,
+                    normalized_query=normalised[:2000],
+                    query_hash=query_hash,
+                    intent=intent,
+                    asked_question=True,
+                    occurrences=1,
+                    last_seen_at=now,
+                )
+            )
+        await self.session.flush()
 
     async def _hydrate_blocks(
         self, blocks: list[dict[str, Any]], tenant_id: uuid.UUID
@@ -607,6 +812,8 @@ class ChatService:
                             "price_min": float(row.price_min) if row.price_min else None,
                             "currency": row.currency,
                             "availability_state": row.availability_state,
+                            "location": row.location or {},
+                            "contact": row.contact or {},
                             "attributes": row.attributes or {},
                         })
                 hydrated.append({**block, "items": items})

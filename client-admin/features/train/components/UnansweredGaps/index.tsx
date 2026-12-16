@@ -16,7 +16,7 @@ export function UnansweredGaps() {
     if (!text?.trim()) return;
     saveKnowledgeMutation.mutate({
       title: `Answer: ${gap.query}`,
-      text: `Question: ${gap.asked_question}\nAnswer: ${text.trim()}`,
+      text: `Question: ${gap.query}\nAnswer: ${text.trim()}`,
     });
   };
 
@@ -57,7 +57,7 @@ export function UnansweredGaps() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-mute">Visitor Inquired:</span>
-                <h4 className="text-sm font-bold text-ink mt-0.5">{gap.asked_question || gap.query}</h4>
+                <h4 className="text-sm font-bold text-ink mt-0.5">{gap.query}</h4>
               </div>
               <span className="rounded-full bg-canvas-soft border border-hairline px-2.5 py-0.5 text-[11px] font-semibold text-mute shrink-0">
                 Asked {gap.occurrences} time(s)

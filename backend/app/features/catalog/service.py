@@ -59,24 +59,92 @@ def build_search_text(
     description: str | None,
     tags: list[str],
     attributes: dict[str, Any] | None = None,
+    entity_type: str | None = None,
+    location: dict[str, Any] | None = None,
 ) -> str:
     """Construct a clean search text representation of an item for semantic search embedding.
     
-    Combines name, headline, prose description, attached tag names, and custom attributes.
+    Combines name, type, headline, prose description, tags, location hints, and custom attributes.
     """
     components: list[str] = [name]
+    if entity_type:
+        components.append(f"Category: {entity_type}")
     if headline:
         components.append(headline.strip())
     if description:
         components.append(description.strip())
     if tags:
         components.append(f"Tags: {', '.join(tags)}")
+    if location:
+        loc_parts = [
+            f"{k}: {v}"
+            for k, v in location.items()
+            if v is not None and str(v).strip() and isinstance(v, (str, int, float))
+        ]
+        if loc_parts:
+            components.append(f"Location: {'; '.join(loc_parts)}")
     if attributes:
         attr_parts = [f"{k}: {v}" for k, v in attributes.items() if isinstance(v, (str, int, float))]
         if attr_parts:
             components.append(f"Attributes: {'; '.join(attr_parts)}")
 
     return " \n".join(components)
+
+
+async def sync_catalog_embeddings(
+    items: list[CatalogItem],
+    tenant_id: uuid.UUID,
+    embeddings: Any | None,
+    vectors: Any | None,
+) -> int:
+    """Embed and upsert active published catalog items into Pinecone safely."""
+    if not items or embeddings is None or vectors is None:
+        return 0
+
+    to_index = [
+        item
+        for item in items
+        if item.status == "active" and item.is_published and (item.search_text or item.name)
+    ]
+    to_remove = [
+        str(item.id)
+        for item in items
+        if item.status != "active" or not item.is_published
+    ]
+
+    if to_remove:
+        try:
+            await vectors.delete_catalog_items(str(tenant_id), to_remove)
+        except Exception:
+            pass
+
+    if not to_index:
+        return 0
+
+    try:
+        texts = [(item.search_text or item.name)[:7500] for item in to_index]
+        embedded = await embeddings.embed(texts, input_type="passage")
+        vector_tuples = [
+            (
+                f"cat:{item.id}",
+                emb.vector,
+                {
+                    "item_id": str(item.id),
+                    "kind": "catalog",
+                    "entity_type": (item.entity_type or "").lower(),
+                    "tenant_id": str(tenant_id),
+                },
+            )
+            for item, emb in zip(to_index, embedded, strict=True)
+        ]
+        await vectors.upsert(str(tenant_id), vector_tuples)
+        for item in to_index:
+            item.embedding_state = "indexed"
+        return len(to_index)
+    except Exception:
+        for item in to_index:
+            item.embedding_state = "pending"
+        return 0
 
 
 def to_item_response(item: CatalogItem, tags: list[str]) -> CatalogItemResponse:
@@ -162,7 +230,11 @@ class CatalogService:
         return to_item_response(item, tags)
 
     async def create_item(
-        self, tenant_id: uuid.UUID, payload: CatalogItemCreate
+        self,
+        tenant_id: uuid.UUID,
+        payload: CatalogItemCreate,
+        embeddings: Any | None = None,
+        vectors: Any | None = None,
     ) -> CatalogItemResponse:
         """Create a new catalog item with automated slugification and search text synthesis."""
         # 1. Generate unique slug
@@ -182,6 +254,8 @@ class CatalogService:
             description=payload.description,
             tags=payload.tags,
             attributes=payload.attributes,
+            entity_type=payload.entity_type,
+            location=payload.location,
         )
 
         # 3. Persist item via repository
@@ -211,11 +285,18 @@ class CatalogService:
         if payload.tags:
             await self.repo.sync_item_tags(tenant_id, item.id, payload.tags)
 
+        await sync_catalog_embeddings([item], tenant_id, embeddings, vectors)
+        await self.session.flush()
         await self.session.refresh(item)
         return to_item_response(item, payload.tags)
 
     async def update_item(
-        self, tenant_id: uuid.UUID, item_id: uuid.UUID, payload: CatalogItemUpdate
+        self,
+        tenant_id: uuid.UUID,
+        item_id: uuid.UUID,
+        payload: CatalogItemUpdate,
+        embeddings: Any | None = None,
+        vectors: Any | None = None,
     ) -> CatalogItemResponse:
         """Partially update an existing catalog item and re-index search text if needed."""
         item = await self.repo.get_item(tenant_id, item_id)
@@ -277,20 +358,58 @@ class CatalogService:
             description=item.description,
             tags=current_tags,
             attributes=item.attributes,
+            entity_type=item.entity_type,
+            location=item.location,
         )
         item.embedding_state = "pending"
+        await sync_catalog_embeddings([item], tenant_id, embeddings, vectors)
 
         await self.session.flush()
         await self.session.refresh(item)
         return to_item_response(item, current_tags)
 
-    async def delete_item(self, tenant_id: uuid.UUID, item_id: uuid.UUID) -> None:
-        """Permanently delete a catalog item and all associated tag relationships."""
+    async def delete_item(
+        self,
+        tenant_id: uuid.UUID,
+        item_id: uuid.UUID,
+        vectors: Any | None = None,
+    ) -> None:
+        """Permanently delete a catalog item, its Pinecone vector, and tag relationships."""
         item = await self.repo.get_item(tenant_id, item_id)
         if item is None:
             raise NotFound("catalog_item", str(item_id))
 
+        if vectors is not None:
+            try:
+                await vectors.delete_catalog_items(str(tenant_id), [str(item.id)])
+            except Exception:
+                pass
         await self.repo.delete_item(item)
+
+    async def reindex_catalog(
+        self,
+        tenant_id: uuid.UUID,
+        embeddings: Any | None,
+        vectors: Any | None,
+    ) -> int:
+        """Re-build search_text and re-index all published catalog items for a tenant."""
+        items = list(await self.repo.list_items(tenant_id=tenant_id, status="active", is_published=True, limit=500))
+        if not items:
+            return 0
+        tag_map = await self.repo.get_batch_item_tag_names(tenant_id, [it.id for it in items])
+        for item in items:
+            item.search_text = build_search_text(
+                name=item.name,
+                headline=item.headline,
+                description=item.description,
+                tags=tag_map.get(item.id, []),
+                attributes=item.attributes,
+                entity_type=item.entity_type,
+                location=item.location,
+            )
+        indexed = await sync_catalog_embeddings(items, tenant_id, embeddings, vectors)
+        await self.session.flush()
+        return indexed
 
     # -------------------------------------------------------------------------
     # Tag Workflows

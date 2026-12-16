@@ -772,40 +772,80 @@ class SmartAgentWidget extends HTMLElement {
                 .rich-cards {
                     display: flex;
                     flex-direction: column;
-                    gap: 10px;
-                    margin: 8px 0;
+                    gap: 6px;
+                    margin: 6px 0;
                     width: 100%;
                 }
 
                 .rich-card {
+                    display: flex;
+                    flex-direction: row;
+                    align-items: flex-start;
+                    gap: 10px;
                     background: white;
                     border: 1px solid var(--border);
-                    border-radius: 8px;
+                    border-radius: 10px;
+                    padding: 8px 10px;
                     overflow: hidden;
+                    cursor: pointer;
+                    transition: border-color 0.15s ease, transform 0.15s ease;
                 }
 
-                .rich-card-header {
+                .rich-card:hover {
+                    border-color: var(--primary);
+                    transform: translateY(-1px);
+                }
+
+                .rich-card img {
+                    width: 72px;
+                    height: 52px;
+                    min-width: 72px;
+                    object-fit: contain;
                     background: #f8fafc;
-                    border-bottom: 1px solid var(--border);
-                    padding: 8px 12px;
+                    border: 1px solid rgba(0, 0, 0, 0.06);
+                    border-radius: 6px;
+                    padding: 2px;
+                    flex-shrink: 0;
+                }
+
+                .offering-ext-link {
+                    align-self: flex-start;
+                    margin-top: 3px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: var(--primary);
+                    text-decoration: none;
+                }
+
+                .offering-ext-link:hover {
+                    text-decoration: underline;
+                }
+
+                .rich-offering-body {
+                    flex: 1;
+                    min-width: 0;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 2px;
                 }
 
                 .rich-card h4 {
                     margin: 0;
-                    font-size: 14px;
+                    font-size: 13px;
                     font-weight: 600;
+                    line-height: 1.3;
                     color: var(--primary);
                 }
 
-                .rich-card-content {
-                    padding: 12px;
-                }
-
                 .rich-card p {
-                    margin: 0 0 8px 0;
-                    font-size: 13px;
+                    margin: 0;
+                    font-size: 12px;
                     color: var(--text);
-                    line-height: 1.5;
+                    line-height: 1.35;
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
                 }
 
                 .chips {
@@ -1214,15 +1254,25 @@ class SmartAgentWidget extends HTMLElement {
         if (!block.schedule) return true;
 
         const now = new Date();
-        const day = now.getDay(); // 0 = Sunday, 1 = Monday, etc.
-        const time = now.toTimeString().slice(0, 5); // HH:MM format
+        // Support ISO-8601 window {start, end} from backend widget_home.py
+        if (block.schedule.start) {
+            const startDt = new Date(block.schedule.start);
+            if (!Number.isNaN(startDt.getTime()) && now < startDt) {
+                return false;
+            }
+        }
+        if (block.schedule.end) {
+            const endDt = new Date(block.schedule.end);
+            if (!Number.isNaN(endDt.getTime()) && now >= endDt) {
+                return false;
+            }
+        }
 
-        // Check days
+        const day = now.getDay();
+        const time = now.toTimeString().slice(0, 5);
         if (block.schedule.days && !block.schedule.days.includes(day)) {
             return false;
         }
-
-        // Check time range
         if (block.schedule.start_time && block.schedule.end_time) {
             if (time < block.schedule.start_time || time > block.schedule.end_time) {
                 return false;
@@ -1337,33 +1387,7 @@ class SmartAgentWidget extends HTMLElement {
             `;
 
             card.addEventListener('click', async () => {
-                const q = `Tell me more about ${item.name || 'this ' + category.toLowerCase()}`;
-                const offeringContext = {
-                    id: item.id || item.name,
-                    name: item.name,
-                    entity_type: category,
-                    description: item.description || '',
-                    image_url: item.image || item.image_url || null,
-                    price_min: item.price_min || null,
-                    currency: item.currency || '₹',
-                    attributes: item.attributes || {}
-                };
-
-                const promptWithDetails = `${q}\n\n[Inquired ${category}:\n- Name: ${item.name}\n- Category: ${category}\n- Description: ${item.description || 'N/A'}\n- Pricing: ${item.price_min ? (item.currency || '₹') + ' ' + item.price_min : 'On request'}\n- Specifications: ${JSON.stringify(item.attributes || {})}]`;
-
-                this.openChatWithText('');
-                this.chatInput.value = '';
-                this.addMessage({
-                    role: 'user',
-                    content: q,
-                    offering: offeringContext,
-                    product: offeringContext
-                });
-                this.chatInput.disabled = true;
-                this.sendBtn.disabled = true;
-                await this.sendMessage(promptWithDetails, offeringContext);
-                this.chatInput.disabled = false;
-                this.sendBtn.disabled = false;
+                await this._askAboutOffering(item);
                 this.trackBlockInteraction(block, 'click', item);
             });
 
@@ -1519,6 +1543,48 @@ class SmartAgentWidget extends HTMLElement {
         return icons[type] || '🚀';
     }
 
+    formatMessageHtml(text) {
+        const escaped = this.escapeHtml(text || '').replace(/\n/g, '<br />');
+        return escaped.replace(/(https?:\/\/[^\s<>"')]+[^\s<>"').,;!?])/g, (url) => {
+            return `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline;word-break:break-word;">${url}</a>`;
+        });
+    }
+
+    async _askAboutOffering(item) {
+        if (!item || (this.chatInput && this.chatInput.disabled)) return;
+        const category = item.entity_type || item.type || 'Item';
+        const q = `Tell me more about ${item.name || 'this ' + category.toLowerCase()}`;
+        const offeringContext = {
+            id: item.id || item.name,
+            name: item.name,
+            entity_type: category,
+            description: item.description || '',
+            image_url: item.image || item.image_url || null,
+            price_min: item.price_min || null,
+            currency: item.currency || '₹',
+            attributes: item.attributes || {}
+        };
+        const priceDetail = item.price_min ? `\n- Pricing: ${(item.currency || '₹')} ${item.price_min}` : '';
+        const promptWithDetails = `${q}\n\n[Inquired ${category}:\n- Name: ${item.name}\n- Category: ${category}\n- Description: ${item.description || 'N/A'}${priceDetail}\n- Specifications: ${JSON.stringify(item.attributes || {})}]`;
+
+        this.openChatWithText('');
+        this.chatInput.value = '';
+        this.addMessage({
+            role: 'user',
+            content: q,
+            offering: offeringContext,
+            product: offeringContext
+        });
+        this.chatInput.disabled = true;
+        this.sendBtn.disabled = true;
+        try {
+            await this.sendMessage(promptWithDetails, offeringContext);
+        } finally {
+            this.chatInput.disabled = false;
+            this.sendBtn.disabled = false;
+        }
+    }
+
     addMessage(msg) {
         this.messages.push(msg);
         const div = document.createElement('div');
@@ -1528,19 +1594,20 @@ class SmartAgentWidget extends HTMLElement {
         const offering = msg.offering || msg.product;
         if (offering) {
             const pType = offering.entity_type || 'Product';
-            const pImg = (offering.image_url || offering.image) ? `<img src="${this.escapeHtml(offering.image_url || offering.image)}" style="width:100%; height:100px; object-fit:cover; border-radius:6px; margin-bottom:6px;" alt="${this.escapeHtml(offering.name)}" onerror="this.remove()" />` : '';
+            const pImgUrl = offering.image_url || offering.image || '';
+            const pImg = pImgUrl ? `<img src="${this.escapeHtml(pImgUrl)}" style="width:56px; height:42px; object-fit:contain; background:rgba(255,255,255,0.92); border-radius:6px; margin-bottom:6px;" alt="${this.escapeHtml(offering.name || '')}" onerror="this.remove()" />` : '';
             const pDesc = offering.description ? `<div style="font-size:11px; opacity:0.9; margin-top:3px;">${this.escapeHtml(offering.description)}</div>` : '';
             offeringHtml = `
                 <div style="background:rgba(255,255,255,0.18); border-radius:8px; padding:8px 10px; margin-bottom:8px; border:1px solid rgba(255,255,255,0.25); text-align:left;">
                     ${pImg}
                     <span style="display:inline-block; font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; background:rgba(255,255,255,0.25); padding:2px 6px; border-radius:4px; margin-bottom:4px;">${this.escapeHtml(pType.toUpperCase())}</span>
-                    <div style="font-size:13px; font-weight:600; color:#fff;">${this.escapeHtml(offering.name)}</div>
+                    <div style="font-size:13px; font-weight:600; color:#fff;">${this.escapeHtml(offering.name || '')}</div>
                     ${pDesc}
                 </div>
             `;
         }
 
-        div.innerHTML = `${offeringHtml}<div>${this.escapeHtml(msg.content)}</div>`;
+        div.innerHTML = `${offeringHtml}<div>${this.formatMessageHtml(msg.content)}</div>`;
         this.messagesEl.appendChild(div);
         this.scrollToBottom();
         return div;
@@ -1550,27 +1617,104 @@ class SmartAgentWidget extends HTMLElement {
         for (const block of blocks) {
             if (block.type === 'text') {
                 this.addMessage({ role: 'assistant', content: block.content });
+            } else if (block.type === 'summary_confirm') {
+                this.addMessage({ role: 'assistant', content: block.content });
             } else if (block.type === 'chips') {
-                this.addChips(block.options);
+                this.addChips(block.options || []);
+            } else if (block.type === 'stepper') {
+                const container = document.createElement('div');
+                container.className = 'chips';
+                const min = Number(block.min ?? 1);
+                const max = Number(block.max ?? 30);
+                const def = Number(block.default ?? min);
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px;';
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = String(min);
+                input.max = String(max);
+                input.value = String(def);
+                input.style.cssText = 'width:76px;padding:6px 8px;border:1px solid #d1d5db;border-radius:8px;';
+                const submit = document.createElement('button');
+                submit.className = 'chip';
+                submit.textContent = 'Confirm';
+                submit.addEventListener('click', async () => {
+                    container.remove();
+                    this.addMessage({ role: 'user', content: input.value });
+                    await this.sendMessage(input.value);
+                });
+                row.appendChild(input);
+                row.appendChild(submit);
+                container.appendChild(row);
+                this.messagesEl.appendChild(container);
+            } else if (block.type === 'date_range') {
+                const container = document.createElement('div');
+                container.className = 'chips';
+                const input = document.createElement('input');
+                input.type = 'date';
+                input.style.cssText = 'padding:6px 8px;border:1px solid #d1d5db;border-radius:8px;';
+                const submit = document.createElement('button');
+                submit.className = 'chip';
+                submit.textContent = 'Select date';
+                submit.addEventListener('click', async () => {
+                    if (!input.value) return;
+                    container.remove();
+                    this.addMessage({ role: 'user', content: input.value });
+                    await this.sendMessage(input.value);
+                });
+                container.appendChild(input);
+                container.appendChild(submit);
+                this.messagesEl.appendChild(container);
+            } else if (block.type === 'itinerary') {
+                const container = document.createElement('div');
+                container.className = 'rich-offerings rich-cards';
+                for (const day of (block.days || [])) {
+                    const card = document.createElement('div');
+                    card.className = 'rich-offering-item rich-card';
+                    card.style.flexDirection = 'column';
+                    card.style.gap = '4px';
+                    const itemsHtml = (day.items || []).map(it =>
+                        `<div style="font-size:12px;margin:4px 0;"><strong>${this.escapeHtml(it.time || '')}</strong>: ${this.escapeHtml(it.name || it.id || '')}${it.reason ? ` — ${this.escapeHtml(it.reason)}` : ''}</div>`
+                    ).join('');
+                    card.innerHTML = `<div class="rich-offering-body"><h4>Day ${this.escapeHtml(String(day.day || ''))}: ${this.escapeHtml(day.title || '')}</h4>${itemsHtml}</div>`;
+                    container.appendChild(card);
+                }
+                this.messagesEl.appendChild(container);
             } else if (block.type === 'offerings' || block.type === 'products' || block.type === 'services' || block.type === 'cards') {
                 const container = document.createElement('div');
                 container.className = 'rich-offerings rich-cards';
                 for (const item of (block.items || [])) {
                     const card = document.createElement('div');
                     card.className = 'rich-offering-item rich-card';
-                    const category = item.entity_type || item.type || 'Product';
-                    const rImg = (item.image || item.image_url) ? `<img src="${this.escapeHtml(item.image || item.image_url)}" style="width:100%; height:120px; object-fit:cover; border-radius:6px; margin-bottom:8px;" alt="${this.escapeHtml(item.name || '')}" loading="lazy" />` : '';
+                    const category = item.entity_type || item.type || 'Item';
+                    const rImg = (item.image || item.image_url) ? `<img src="${this.escapeHtml(item.image || item.image_url)}" alt="${this.escapeHtml(item.name || '')}" loading="lazy" onerror="this.remove()" />` : '';
+                    const locText = item.location && (item.location.landmark || item.location.address)
+                        ? `<div style="margin-top:2px;font-size:11px;color:var(--muted);">${this.escapeHtml(item.location.landmark || item.location.address)}</div>`
+                        : '';
+                    const priceLabel = item.price_min
+                        ? `From ${this.escapeHtml(item.currency || '₹')} ${this.escapeHtml(item.price_min.toString())}`
+                        : (item.attributes && item.attributes.show_price_on_request ? 'Price on request' : '');
+                    const rawUrl = item.url || (item.contact && item.contact.website) || (item.attributes && (item.attributes.url || item.attributes.website)) || '';
+                    const safeUrl = /^https?:\/\//i.test(String(rawUrl)) ? String(rawUrl) : '';
+                    const rLink = safeUrl ? `<a class="offering-ext-link" href="${this.escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">Open link ↗</a>` : '';
                     card.innerHTML = `
                         ${rImg}
-                        <div class="rich-card-header">
-                            <span style="display:inline-block; font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; background:rgba(79, 126, 255, 0.12); color:var(--primary); padding:2px 6px; border-radius:4px; margin-bottom:4px;">${this.escapeHtml(category.toUpperCase())}</span>
+                        <div class="rich-offering-body">
+                            <span style="display:inline-block; align-self:flex-start; font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; background:rgba(79, 126, 255, 0.12); color:var(--primary); padding:1px 5px; border-radius:4px; margin-bottom:1px;">${this.escapeHtml(category.toUpperCase())}</span>
                             <h4>${this.escapeHtml(item.name)}</h4>
-                        </div>
-                        <div class="rich-card-content">
-                            <p>${this.escapeHtml(item.description || '')}</p>
-                            ${item.price_min ? `<div style="margin-top: 6px; font-size: 12px; font-weight: 500; color: var(--primary);">From ${this.escapeHtml(item.currency || '₹')} ${this.escapeHtml(item.price_min.toString())}</div>` : ''}
+                            ${item.description ? `<p>${this.escapeHtml(item.description)}</p>` : ''}
+                            ${locText}
+                            ${priceLabel ? `<div style="margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--primary);">${priceLabel}</div>` : ''}
+                            ${rLink}
                         </div>
                     `;
+                    const extLink = card.querySelector('.offering-ext-link');
+                    if (extLink) {
+                        extLink.addEventListener('click', (e) => e.stopPropagation());
+                    }
+                    card.addEventListener('click', () => {
+                        this._askAboutOffering(item);
+                    });
                     container.appendChild(card);
                 }
                 this.messagesEl.appendChild(container);
@@ -1624,7 +1768,14 @@ class SmartAgentWidget extends HTMLElement {
 
     async sendMessage(text, offeringContext = null) {
         try {
-            const payload = { message: text };
+            const payload = {
+                message: text,
+                page_context: {
+                    page_url: window.location.href,
+                    page_title: document.title,
+                    path: window.location.pathname,
+                },
+            };
             if (offeringContext) {
                 payload.offering_context = offeringContext;
                 payload.product_context = offeringContext;
@@ -1646,17 +1797,18 @@ class SmartAgentWidget extends HTMLElement {
 
             const reader = res.body.getReader();
             const decoder = new TextDecoder('utf-8');
-            let currentText = '';
-            let isThinking = true;
+            let sseBuffer = '';
 
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
 
-                const chunk = decoder.decode(value, { stream: true });
-                const lines = chunk.split('\\n');
+                sseBuffer += decoder.decode(value, { stream: true });
+                const lines = sseBuffer.split('\n');
+                sseBuffer = lines.pop() || '';
 
-                for (const line of lines) {
+                for (const rawLine of lines) {
+                    const line = rawLine.trimEnd();
                     if (line.startsWith('event: ')) {
                         this.currentEvent = line.substring(7).trim();
                     } else if (line.startsWith('data: ')) {
@@ -1667,14 +1819,15 @@ class SmartAgentWidget extends HTMLElement {
                             const data = JSON.parse(dataStr);
 
                             if (this.currentEvent === 'status') {
-                                this.chatStatusEl.textContent = data.text || data.node;
+                                this.chatStatusEl.textContent = data.text || data.node || '';
                             } else if (this.currentEvent === 'blocks') {
                                 this.chatStatusEl.textContent = '';
-                                this.addRichBlocks(data.blocks);
+                                this.addRichBlocks(data.blocks || []);
                             } else if (this.currentEvent === 'done') {
+                                this.lastTraceId = data.trace_id || null;
                                 this.chatStatusEl.textContent = '';
                             }
-                        } catch(e) { }
+                        } catch (e) { }
                     }
                 }
             }

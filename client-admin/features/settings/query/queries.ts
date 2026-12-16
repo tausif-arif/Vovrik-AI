@@ -12,9 +12,25 @@ export interface ApiKey {
   created_at: string;
 }
 
+export interface TenantDomain {
+  id: string;
+  origin: string;
+  is_widget_origin: boolean;
+  is_admin_origin: boolean;
+  allow_wildcard: boolean;
+  created_at: string;
+}
+
 export function useSettingsApiKeysQuery() {
   return useQuery<ApiKey[]>({
     queryKey: settingsKeys.apiKeys(),
     queryFn: () => fetchApi("/admin/api-keys").catch(() => []),
+  });
+}
+
+export function useSettingsDomainsQuery() {
+  return useQuery<TenantDomain[]>({
+    queryKey: [...settingsKeys.all, "domains"] as const,
+    queryFn: () => fetchApi("/admin/domains").catch(() => []),
   });
 }

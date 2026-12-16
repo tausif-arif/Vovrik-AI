@@ -34,6 +34,78 @@ from app.services.documents import extract
 from app.services.ingest import chunk_text
 
 
+EXTRACTION_CHAR_BUDGET = 14_000
+EXTRACTION_RETRY_CHAR_BUDGET = 7_000
+KNOWLEDGE_MAX_CHARS = 45_000
+
+
+def _build_budgeted_prompt_text(
+    sections: list[tuple[str, str]],
+    *,
+    budget: int = EXTRACTION_CHAR_BUDGET,
+    extra_footer: str = "",
+) -> str:
+    """Allocate prompt characters evenly across homepage and crawled sub-pages."""
+    non_empty = [(label, text) for label, text in sections if text]
+    if not non_empty:
+        return extra_footer[:budget]
+    footer_len = len(extra_footer)
+    header_overhead = sum(len(label) + 4 for label, _ in non_empty)
+    available = max(600, budget - footer_len - header_overhead)
+    total_shares = len(non_empty) + (1 if len(non_empty) > 1 else 0)
+    unit = max(300, available // total_shares)
+
+    parts: list[str] = []
+    used = 0
+    for idx, (label, text) in enumerate(non_empty):
+        shares = 2 if idx == 0 and len(non_empty) > 1 else 1
+        remaining = available - used
+        if remaining <= 100:
+            break
+        take = min(len(text), unit * shares, remaining)
+        parts.append(f"{label}:\n{text[:take]}")
+        used += take
+    return ("\n\n".join(parts) + extra_footer)[:budget]
+
+
+async def _extract_ontology_with_budget(
+    llm: LLMRouter | None,
+    system_instruction: str,
+    sections: list[tuple[str, str]],
+    *,
+    tier: str,
+    extra_footer: str = "",
+) -> dict[str, Any]:
+    """Run structured ontology extraction within provider TPM limits, retrying smaller on 413."""
+    if llm is None:
+        return {}
+
+    attempts = [
+        (tier, EXTRACTION_CHAR_BUDGET),
+        ("fast", EXTRACTION_RETRY_CHAR_BUDGET),
+    ]
+    for attempt_tier, char_budget in attempts:
+        prompt_text = _build_budgeted_prompt_text(
+            sections, budget=char_budget, extra_footer=extra_footer
+        )
+        messages = [
+            LLMMessage(role="system", content=system_instruction),
+            LLMMessage(role="user", content=f"Source Text:\n{prompt_text}"),
+        ]
+        try:
+            result = await llm.complete(
+                messages,
+                tier=attempt_tier,
+                purpose="general",
+                json_mode=True,
+                max_tokens=1600,
+            )
+            return result.json()
+        except Exception:
+            continue
+    return {}
+
+
 def calculate_checksum(text: str) -> str:
     """Compute SHA-256 hex digest for document idempotency."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -287,16 +359,35 @@ class KnowledgeService:
                         if abs_src not in extracted_imgs:
                             extracted_imgs.append(abs_src)
 
+                def _preserve_link(match: re.Match[str]) -> str:
+                    href = (match.group(1) or "").strip()
+                    label = re.sub(r"<[^>]+>", " ", match.group(2) or "")
+                    label = re.sub(r"\s+", " ", label).strip()
+                    if not label or not href or href.startswith(("#", "javascript:")):
+                        return label
+                    abs_href = urljoin(target_url, href)
+                    if any(abs_href.lower().endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp", ".svg", ".css", ".js")):
+                        return label
+                    return f"{label} ({abs_href})"
+
                 text = re.sub(r"<(script|style).*?>.*?</\1>", " ", html, flags=re.DOTALL | re.IGNORECASE)
+                text = re.sub(
+                    r'<a[^>]+href=[\'"]([^\'"]+)[\'"][^>]*>(.*?)</a>',
+                    _preserve_link,
+                    text,
+                    flags=re.DOTALL | re.IGNORECASE,
+                )
                 text = re.sub(r"<[^>]+>", " ", text)
                 clean_text = re.sub(r"\s+", " ", text).strip()
                 return clean_text, extracted_imgs[:8]
             except Exception:
                 return "", []
 
+        page_sections: list[tuple[str, str]] = []
         async with httpx.AsyncClient(timeout=15.0) as client:
             home_text, all_found_images = await fetch_and_clean(client, url)
-            all_text = f"HOMEPAGE:\n{home_text}\n\n"
+            if home_text:
+                page_sections.append(("HOMEPAGE", home_text[:15000]))
 
             parsed = urlparse(url)
             base_url = f"{parsed.scheme}://{parsed.netloc}"
@@ -345,17 +436,41 @@ class KnowledgeService:
                 except Exception:
                     urls = []
 
-            priority_keywords = ["product", "service", "offering", "tmt", "steel", "about", "catalog", "pricing", "contact", "spec"]
-            selected_urls: list[str] = []
-            for u in urls:
-                if u == url or u == base_url or u == base_url + "/":
+            # Generic same-domain link selection (no industry/vertical bias)
+            skip_substrings = (
+                "/wp-json", "/wp-content", "/cdn-cgi", "mailto:", "tel:", "javascript:",
+                "/login", "/signin", "/signup", "/cart", "/checkout", "/privacy", "/terms",
+                ".pdf", ".jpg", ".jpeg", ".png", ".webp", ".svg", ".css", ".js", ".xml",
+            )
+            priority_terms = (
+                "about", "info", "schedule", "program", "event", "lineup", "speaker",
+                "ticket", "pass", "register", "venue", "location", "direction", "nearby",
+                "stay", "hotel", "food", "parking", "transport", "product", "service",
+                "offering", "catalog", "pricing", "faq", "help", "contact", "guide",
+            )
+            scored_urls: list[tuple[int, str]] = []
+            seen_urls: set[str] = {url.rstrip("/"), base_url.rstrip("/")}
+            for raw_u in urls:
+                clean_u = raw_u.split("#")[0].strip()
+                norm_u = clean_u.rstrip("/")
+                if not clean_u or norm_u in seen_urls:
                     continue
-                lower_u = u.lower()
-                if any(k in lower_u for k in priority_keywords):
-                    if u not in selected_urls:
-                        selected_urls.append(u)
-                if len(selected_urls) >= 5:
-                    break
+                parsed_u = urlparse(clean_u)
+                if parsed_u.netloc and parsed_u.netloc != parsed.netloc:
+                    continue
+                lower_u = clean_u.lower()
+                if any(bad in lower_u for bad in skip_substrings):
+                    continue
+                seen_urls.add(norm_u)
+                score = sum(2 for term in priority_terms if term in lower_u)
+                # Prefer shallow, clean navigation paths over deep blog archives
+                depth = len([seg for seg in parsed_u.path.split("/") if seg])
+                if depth <= 2:
+                    score += 1
+                scored_urls.append((score, clean_u))
+
+            scored_urls.sort(key=lambda pair: pair[0], reverse=True)
+            selected_urls = [u for _, u in scored_urls[:12]]
 
             if selected_urls:
                 results = await asyncio.gather(*[fetch_and_clean(client, u) for u in selected_urls])
@@ -364,30 +479,20 @@ class KnowledgeService:
                         if img not in all_found_images:
                             all_found_images.append(img)
                     if text:
-                        all_text += f"PAGE ({u}):\n{text[:20000]}\n\n"
+                        page_sections.append((f"PAGE ({u})", text[:8000]))
 
             image_context = ""
             if all_found_images:
-                image_context = "\nIMAGES FOUND ON WEBSITE:\n" + "\n".join(all_found_images[:15])
+                image_context = "\n\nIMAGES FOUND ON WEBSITE:\n" + "\n".join(all_found_images[:10])
 
-            final_text = (all_text + image_context)[:120000]
+            full_knowledge_text = "\n\n".join(
+                f"{label}:\n{body}" for label, body in page_sections
+            )[:KNOWLEDGE_MAX_CHARS]
 
-        if llm is None:
-            return {
-                "business_name": urlparse(url).netloc.split(":")[0],
-                "business_description": "Extracted website content.",
-                "business_type": "Business",
-                "offerings": [],
-                "customer_tasks": [],
-                "required_information": {},
-                "actions": [],
-                "capabilities": [],
-                "potential_issues": [],
-                "crawled_pages": [{"path": "/", "url": url, "status": "indexed"}],
-                "knowledge": final_text[:5000],
-                "greeting": "Hello! How can I help you today?",
-                "chips": ["Request Quote", "View Offerings"],
-            }
+        crawled_pages = [{"path": "/", "url": url, "status": "indexed"}]
+        for u in selected_urls:
+            p = urlparse(u).path or "/"
+            crawled_pages.append({"path": p, "url": u, "status": "indexed"})
 
         system_instruction = (
             "You are an expert AI architect. Extract a dynamic business ontology from the website text. "
@@ -397,61 +502,66 @@ class KnowledgeService:
             "- 'business_description': A concise 1-2 sentence description of what the business does and who it serves.\n"
             "- 'business_type': Generically inferred business domain.\n"
             "- 'locations': Array of locations/cities where the business operates.\n"
-            "- 'offerings': Array of objects representing what the business provides with 'name', 'type', 'description', 'image_url', and 'attributes'.\n"
-            "- 'customer_tasks': Array of visitor tasks.\n"
+            "- 'offerings': Array of objects representing what the business provides with 'name', 'type', 'description', 'image_url', 'location', 'price_state' ('live' if numeric price stated, 'on_request' ONLY for commercial items sold by quote, or 'unknown' for events/portals/info/unpriced items), and 'attributes'.\n"
+            "- 'customer_tasks': Array of informational or callback tasks an AI website assistant can help with (do NOT invent external payment or registration forms).\n"
             "- 'required_information': Dictionary mapping each task name to an array of required fields.\n"
             "- 'actions': Array of supported actions.\n"
             "- 'capabilities': Array of dynamic capability cards.\n"
             "- 'potential_issues': Array of detected data gaps or warnings.\n"
-            "- 'knowledge': Detailed factual knowledge extracted from the text.\n"
+            "- 'knowledge': Concise factual summary of key policies, schedules, timings, and FAQs.\n"
             "- 'greeting': A short, mature, professional greeting (under 12 words).\n"
             "- 'chips': Array of 3-5 short phrases for quick action suggestion chips.\n"
             "Respond ONLY with a valid JSON object."
         )
 
-        messages = [
-            LLMMessage(role="system", content=system_instruction),
-            LLMMessage(role="user", content=f"Website Text Data:\n{final_text}")
-        ]
+        data = await _extract_ontology_with_budget(
+            llm,
+            system_instruction,
+            page_sections,
+            tier=tier,
+            extra_footer=image_context,
+        )
 
-        result = await llm.complete(messages, tier=tier, purpose="general", json_mode=True)
-        data = json.loads(result.text)
-
-        raw_offerings = data.get("offerings", [])
+        raw_offerings = data.get("offerings") or []
         clean_offerings = []
         for i, item in enumerate(raw_offerings):
+            if not isinstance(item, dict):
+                continue
             img_url = item.get("image_url")
             if not (img_url and isinstance(img_url, str) and img_url.startswith("http")):
                 img_url = all_found_images[i] if i < len(all_found_images) else None
             clean_offerings.append({
                 "name": item.get("name", f"Offering {i+1}"),
-                "type": item.get("type", "Product"),
+                "type": item.get("type", "Offering"),
                 "description": item.get("description", ""),
                 "image_url": img_url,
-                "attributes": item.get("attributes", {}),
-                "price_state": item.get("price_state", "on_request"),
+                "location": item.get("location") if isinstance(item.get("location"), dict) else {},
+                "attributes": item.get("attributes") if isinstance(item.get("attributes"), dict) else {},
+                "price_state": item.get("price_state") if item.get("price_state") in ("live", "on_request", "unknown", "stale") else "unknown",
             })
 
-        crawled_pages = [{"path": "/", "url": url, "status": "indexed"}]
-        for u in selected_urls:
-            p = urlparse(u).path or "/"
-            crawled_pages.append({"path": p, "url": u, "status": "indexed"})
+        ai_summary = str(data.get("knowledge") or "").strip()
+        combined_knowledge = (
+            f"{ai_summary}\n\n{full_knowledge_text}".strip()
+            if ai_summary and full_knowledge_text
+            else (full_knowledge_text or ai_summary)
+        )[:KNOWLEDGE_MAX_CHARS]
 
         return {
-            "business_name": data.get("business_name", urlparse(url).netloc.split(":")[0]),
-            "business_description": data.get("business_description", "Could not determine business summary."),
-            "business_type": data.get("business_type", "Business"),
-            "locations": data.get("locations", []),
+            "business_name": data.get("business_name") or urlparse(url).netloc.split(":")[0],
+            "business_description": data.get("business_description") or "Extracted website content.",
+            "business_type": data.get("business_type") or "Business",
+            "locations": data.get("locations") or [],
             "offerings": clean_offerings,
-            "customer_tasks": data.get("customer_tasks", []),
-            "required_information": data.get("required_information", {}),
-            "actions": data.get("actions", []),
-            "capabilities": data.get("capabilities", []),
-            "potential_issues": data.get("potential_issues", []),
+            "customer_tasks": data.get("customer_tasks") or [],
+            "required_information": data.get("required_information") or {},
+            "actions": data.get("actions") or [],
+            "capabilities": data.get("capabilities") or [],
+            "potential_issues": data.get("potential_issues") or [],
             "crawled_pages": crawled_pages,
-            "knowledge": data.get("knowledge", ""),
-            "greeting": data.get("greeting", "Hello! How can I help you today?"),
-            "chips": data.get("chips", ["Request Quote", "View Products"]),
+            "knowledge": combined_knowledge,
+            "greeting": data.get("greeting") or "Hello! How can I help you today?",
+            "chips": data.get("chips") or ["Ask a Question", "View Offerings"],
         }
 
     async def extract_from_document(
@@ -459,25 +569,7 @@ class KnowledgeService:
     ) -> dict[str, Any]:
         """Extract text from an uploaded document and use LLM to discover business info."""
         extracted = extract(filename or "uploaded_file", content)
-        text = extracted.text[:120000]
-
-        if llm is None:
-            return {
-                "business_name": filename or "Uploaded Document",
-                "business_description": "Extracted document content.",
-                "business_type": "General Business",
-                "offerings": [],
-                "customer_tasks": [],
-                "required_information": {},
-                "actions": [],
-                "capabilities": [],
-                "potential_issues": [],
-                "crawled_pages": [{"path": filename or "uploaded_doc", "url": filename or "doc", "status": "indexed"}],
-                "knowledge": text[:5000],
-                "greeting": "Hello! How can I help you today?",
-                "chips": ["Ask a Question"],
-                "extracted_text": text,
-            }
+        text = extracted.text[:KNOWLEDGE_MAX_CHARS]
 
         system_instruction = (
             "You are an expert AI architect. Extract a dynamic business ontology from the document text. "
@@ -493,34 +585,39 @@ class KnowledgeService:
             "- 'actions': Array of supported actions.\n"
             "- 'capabilities': Array of dynamic capability cards.\n"
             "- 'potential_issues': Array of detected data gaps or warnings.\n"
-            "- 'knowledge': Detailed factual knowledge extracted from the text.\n"
+            "- 'knowledge': Concise factual knowledge summary extracted from the text.\n"
             "- 'greeting': A short greeting under 12 words.\n"
             "- 'chips': Array of 3-4 quick action chips.\n"
             "Respond ONLY with a valid JSON object."
         )
 
-        messages = [
-            LLMMessage(role="system", content=system_instruction),
-            LLMMessage(role="user", content=f"Text: {text}")
-        ]
-
-        result = await llm.complete(messages, tier=tier, purpose="general", json_mode=True)
-        data = json.loads(result.text)
+        data = await _extract_ontology_with_budget(
+            llm,
+            system_instruction,
+            [(filename or "DOCUMENT", text)],
+            tier=tier,
+        )
+        ai_summary = str(data.get("knowledge") or "").strip()
+        combined_knowledge = (
+            f"{ai_summary}\n\n{text}".strip()
+            if ai_summary and text
+            else (text or ai_summary)
+        )[:KNOWLEDGE_MAX_CHARS]
 
         return {
-            "business_name": data.get("business_name", filename or "Uploaded Business"),
-            "business_description": data.get("business_description", "Could not determine business summary."),
-            "business_type": data.get("business_type", "General Business"),
-            "locations": data.get("locations", []),
-            "offerings": data.get("offerings", []),
-            "customer_tasks": data.get("customer_tasks", []),
-            "required_information": data.get("required_information", {}),
-            "actions": data.get("actions", []),
-            "capabilities": data.get("capabilities", []),
-            "potential_issues": data.get("potential_issues", []),
+            "business_name": data.get("business_name") or filename or "Uploaded Business",
+            "business_description": data.get("business_description") or "Extracted document content.",
+            "business_type": data.get("business_type") or "General Business",
+            "locations": data.get("locations") or [],
+            "offerings": data.get("offerings") or [],
+            "customer_tasks": data.get("customer_tasks") or [],
+            "required_information": data.get("required_information") or {},
+            "actions": data.get("actions") or [],
+            "capabilities": data.get("capabilities") or [],
+            "potential_issues": data.get("potential_issues") or [],
             "crawled_pages": [{"path": filename or "uploaded_doc", "url": filename or "doc", "status": "indexed"}],
-            "knowledge": data.get("knowledge", ""),
-            "greeting": data.get("greeting", "Hello! How can I help you today?"),
-            "chips": data.get("chips", ["Ask a Question"]),
+            "knowledge": combined_knowledge,
+            "greeting": data.get("greeting") or "Hello! How can I help you today?",
+            "chips": data.get("chips") or ["Ask a Question"],
             "extracted_text": text,
         }

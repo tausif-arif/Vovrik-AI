@@ -75,6 +75,8 @@ class OnboardingActivateRequest(BaseModel):
     chips: list[Any] = Field(default_factory=list)
     offerings: list[Any] = Field(default_factory=list)
     customer_tasks: list[Any] = Field(default_factory=list)
+    required_information: dict[str, Any] = Field(default_factory=dict)
+    task_flows: dict[str, Any] = Field(default_factory=dict)
     actions: list[Any] = Field(default_factory=list)
     knowledge_text: Any = ""
     source_url: str | None = None

@@ -65,14 +65,37 @@ async def list_catalog_items(
 @router.post("/", response_model=CatalogItemResponse, status_code=201)
 async def create_catalog_item(
     payload: CatalogItemCreate,
+    request: Request,
     session: admin_session,
     claims: claims_dep,
 ) -> CatalogItemResponse:
     """Create a new catalog item, generate its vector search text, and commit."""
     service = CatalogService(session)
-    item = await service.create_item(tenant_id=claims.tenant_id, payload=payload)
+    item = await service.create_item(
+        tenant_id=claims.tenant_id,
+        payload=payload,
+        embeddings=getattr(request.app.state, "embeddings", None),
+        vectors=getattr(request.app.state, "vectors", None),
+    )
     await session.commit()
     return item
+
+
+@router.post("/reindex")
+async def reindex_catalog(
+    request: Request,
+    session: admin_session,
+    claims: claims_dep,
+) -> dict[str, int]:
+    """Re-index all active catalog items for this tenant into Pinecone."""
+    service = CatalogService(session)
+    indexed = await service.reindex_catalog(
+        tenant_id=claims.tenant_id,
+        embeddings=getattr(request.app.state, "embeddings", None),
+        vectors=getattr(request.app.state, "vectors", None),
+    )
+    await session.commit()
+    return {"indexed": indexed}
 
 
 @router.get("/tags", response_model=list[TagResponse])
@@ -115,13 +138,18 @@ async def get_catalog_item(
 async def update_catalog_item(
     item_id: uuid.UUID,
     payload: CatalogItemUpdate,
+    request: Request,
     session: admin_session,
     claims: claims_dep,
 ) -> CatalogItemResponse:
     """Update fields on a catalog item, regenerate search text if needed, and commit."""
     service = CatalogService(session)
     updated = await service.update_item(
-        tenant_id=claims.tenant_id, item_id=item_id, payload=payload
+        tenant_id=claims.tenant_id,
+        item_id=item_id,
+        payload=payload,
+        embeddings=getattr(request.app.state, "embeddings", None),
+        vectors=getattr(request.app.state, "vectors", None),
     )
     await session.commit()
     return updated
@@ -130,12 +158,17 @@ async def update_catalog_item(
 @router.delete("/{item_id}", status_code=204)
 async def delete_catalog_item(
     item_id: uuid.UUID,
+    request: Request,
     session: admin_session,
     claims: claims_dep,
 ) -> None:
     """Permanently delete a catalog item and associated tag links."""
     service = CatalogService(session)
-    await service.delete_item(tenant_id=claims.tenant_id, item_id=item_id)
+    await service.delete_item(
+        tenant_id=claims.tenant_id,
+        item_id=item_id,
+        vectors=getattr(request.app.state, "vectors", None),
+    )
     await session.commit()
 
 

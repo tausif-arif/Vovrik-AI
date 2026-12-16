@@ -38,6 +38,8 @@ from app.features.chat.schemas import (
     ConversationResponse,
     MessageResponse,
     PlaygroundRequest,
+    TeaserRequest,
+    TeaserResponse,
     WidgetConfigResponse,
     WidgetSessionRequest,
     WidgetSessionResponse,
@@ -90,6 +92,19 @@ async def get_widget_config(
     """Retrieve branding, chips, and actions for the booted widget."""
     service = ChatService(session)
     return service.get_widget_config(resolved.tenant)
+
+
+@router.post("/v1/widget/teaser", response_model=TeaserResponse, dependencies=[Depends(limit_per_ip)])
+@router.post("/v1/teaser", response_model=TeaserResponse, dependencies=[Depends(limit_per_ip)])
+async def get_teaser(
+    payload: TeaserRequest,
+    resolved: widget_tenant_dep,
+    widget_session: widget_session_dep,
+    session: bypass_session_dep,
+) -> TeaserResponse:
+    """Return a page-aware proactive greeting teaser from tenant config."""
+    service = ChatService(session)
+    return service.build_teaser(resolved.tenant, payload)
 
 
 @router.post("/v1/widget/stream", dependencies=[Depends(limit_per_ip)])

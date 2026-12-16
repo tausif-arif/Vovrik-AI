@@ -231,9 +231,11 @@ async def post_create_tenant(
     payload: CreateTenantRequest,
     session: bypass_session_dep,
     claims: claims_dep,
+    settings: settings_dep,
 ) -> TenantResponse:
     """Create a new tenant (agent workspace) for the current user."""
-    from sqlalchemy import select
+    from app.models.tenant import TenantDomain
+    from app.services.tenants import normalise_origin
 
     repo = AuthRepository(session)
     slug = slugify_tenant_name(payload.tenant_name).strip().lower()
@@ -247,7 +249,7 @@ async def post_create_tenant(
         "tone": "friendly and helpful",
         "languages": ["en"],
         "chips": [],
-        "actions": [{"id": "call_us", "label": "Call us", "kind": "phone", "value": ""}],
+        "actions": [],
         "brand_color": _brand_colour(None),
     }
 
@@ -259,6 +261,17 @@ async def post_create_tenant(
     )
 
     await repo.create_membership(claims.user_id, new_tenant.id, role="owner")
+    for admin_origin in settings.cors_default_origins:
+        norm_admin = normalise_origin(admin_origin)
+        if norm_admin:
+            session.add(
+                TenantDomain(
+                    tenant_id=new_tenant.id,
+                    origin=norm_admin,
+                    is_widget_origin=True,
+                    is_admin_origin=True,
+                )
+            )
     await session.commit()
 
     return TenantResponse(

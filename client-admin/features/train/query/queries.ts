@@ -16,10 +16,14 @@ export interface KnowledgeDoc {
 export interface CatalogItem {
   id: string;
   name: string;
-  description: string;
-  price?: number;
-  category: string;
-  meta?: Record<string, any>;
+  description?: string | null;
+  entity_type: string;
+  price_min?: number | null;
+  price_max?: number | null;
+  price_state?: string;
+  currency?: string | null;
+  location?: Record<string, any>;
+  tags?: string[];
 }
 
 export interface ContentGap {
@@ -27,7 +31,7 @@ export interface ContentGap {
   query: string;
   occurrences: number;
   last_seen_at: string;
-  asked_question: string;
+  asked_question: boolean;
 }
 
 export function useKnowledgeQuery() {

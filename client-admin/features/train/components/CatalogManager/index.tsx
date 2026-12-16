@@ -12,8 +12,9 @@ export default function CatalogManager() {
   
   const [newItemName, setNewItemName] = useState("");
   const [newItemDescription, setNewItemDescription] = useState("");
-  const [newItemCategory, setNewItemCategory] = useState("Product");
+  const [newItemEntityType, setNewItemEntityType] = useState("offering");
   const [newItemPrice, setNewItemPrice] = useState("");
+  const [newItemLocation, setNewItemLocation] = useState("");
 
   const { data: items = [], isLoading } = useCatalogQuery();
   const createMutation = useCreateCatalogMutation(() => {
@@ -21,17 +22,22 @@ export default function CatalogManager() {
     setNewItemName("");
     setNewItemDescription("");
     setNewItemPrice("");
+    setNewItemLocation("");
   });
   const deleteMutation = useDeleteCatalogMutation();
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newItemName.trim()) return;
+    const parsedPrice = newItemPrice ? parseFloat(newItemPrice) : undefined;
     createMutation.mutate({
       name: newItemName.trim(),
       description: newItemDescription.trim(),
-      category: newItemCategory,
-      price: newItemPrice ? parseFloat(newItemPrice) : undefined,
+      entity_type: newItemEntityType.trim() || "offering",
+      price_min: parsedPrice,
+      price_state: parsedPrice !== undefined ? "live" : "unknown",
+      currency: "INR",
+      location: newItemLocation.trim() ? { landmark: newItemLocation.trim() } : {},
     });
   };
 
@@ -102,7 +108,7 @@ export default function CatalogManager() {
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <div className="flex items-center gap-1.5">
                         <span className="rounded-full bg-canvas-soft px-2 py-0.5 text-[10px] font-semibold text-body border border-hairline">
-                          {item.category || "Offering"}
+                          {item.entity_type || "Offering"}
                         </span>
                         <span className="rounded-full bg-primary-subtle text-primary px-2 py-0.5 text-[10px] font-semibold flex items-center gap-1">
                           <Sparkles className="h-2.5 w-2.5" />
@@ -123,13 +129,20 @@ export default function CatalogManager() {
                     <p className="text-xs text-body mt-1 line-clamp-2 leading-relaxed">
                       {item.description || "No description provided."}
                     </p>
+                    {item.location && (item.location.landmark || item.location.address) && (
+                      <p className="text-[11px] text-mute mt-1 line-clamp-1">
+                        Location: {item.location.landmark || item.location.address}
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-4 pt-3 border-t border-hairline flex items-center justify-between">
                     <div>
                       <span className="text-[10px] text-mute uppercase font-semibold">Pricing</span>
                       <p className="text-sm font-bold text-ink">
-                        {item.price !== undefined && item.price !== null ? `$${item.price}` : "Custom"}
+                        {item.price_min !== undefined && item.price_min !== null
+                          ? `${item.currency || "₹"} ${item.price_min}`
+                          : "On request"}
                       </p>
                     </div>
                     <span className="text-[10px] text-mute font-mono">ID: {item.id.slice(0, 6)}</span>
@@ -173,33 +186,44 @@ export default function CatalogManager() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1">
-                    Category
+                    Item Type
                   </label>
-                  <select
-                    value={newItemCategory}
-                    onChange={(e) => setNewItemCategory(e.target.value)}
-                    className="w-full h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink focus:outline-none focus:border-ink"
-                  >
-                    <option value="Product">Product</option>
-                    <option value="Service">Service</option>
-                    <option value="Subscription">Subscription</option>
-                    <option value="Package">Package</option>
-                  </select>
+                  <input
+                    type="text"
+                    value={newItemEntityType}
+                    onChange={(e) => setNewItemEntityType(e.target.value)}
+                    placeholder="e.g. pass, stay, food, parking, product"
+                    className="w-full h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink"
+                    required
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1">
-                    Price (USD)
+                    Price (optional)
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     value={newItemPrice}
                     onChange={(e) => setNewItemPrice(e.target.value)}
-                    placeholder="e.g. 99 (optional)"
+                    placeholder="e.g. 499"
                     className="w-full h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-body mb-1">
+                  Location / Nearby Landmark (optional)
+                </label>
+                <input
+                  type="text"
+                  value={newItemLocation}
+                  onChange={(e) => setNewItemLocation(e.target.value)}
+                  placeholder="e.g. Gate 2 Main Venue, 300m from Main Stage"
+                  className="w-full h-9 rounded-sm bg-canvas border border-hairline px-3 text-xs text-ink placeholder:text-mute focus:outline-none focus:border-ink"
+                />
               </div>
 
               <div>

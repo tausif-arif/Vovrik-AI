@@ -35,11 +35,19 @@ export function useCreateCatalogMutation(onSuccessCallback?: () => void) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (item: { name: string; description: string; category: string; price?: number }) =>
+    mutationFn: (item: {
+      name: string;
+      description: string;
+      entity_type: string;
+      price_min?: number;
+      price_state?: "live" | "on_request" | "unknown";
+      currency?: string;
+      location?: Record<string, any>;
+    }) =>
       fetchApi("/admin/catalog", { method: "POST", body: JSON.stringify(item) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: trainKeys.catalog() });
-      toast({ title: "Offering added! Your agent will recommend it in chats." });
+      toast({ title: "Offering added and indexed for AI search." });
       if (onSuccessCallback) onSuccessCallback();
     },
   });

@@ -39,6 +39,7 @@ class Intent(BaseModel):
         "search_catalog",
         "ask_knowledge",
         "contact",
+        "capture_lead",    # user provided contact info (phone/email) to register/enquire/book
         "off_topic",
         "slot_fill",       # short answer that fills a slot asked in the previous turn
         "task_trigger",    # user tapped a chip / typed a task name
@@ -47,6 +48,13 @@ class Intent(BaseModel):
     entity_type: str | None = Field(
         default=None,
         description="The type of entity they are looking for, if applicable to the business domain."
+    )
+    search_query: str | None = Field(
+        default=None,
+        description=(
+            "Clean, typo-corrected, context-resolved search query for knowledge/catalog retrieval "
+            "(e.g. 'i want refgistrtion' after discussing Marathon -> 'Golden Pagoda Marathon 2027 registration fees link')."
+        ),
     )
     # Resolved slot values extracted from this message.
     # E.g. "4days" → {"days": 4}, "nature aur culture" → {"interests": ["nature", "culture"]}
@@ -129,7 +137,9 @@ class AgentState(TypedDict):
     # Tenant context
     tenant_id: str
     session_id: str
+    conversation_id: str | None
     tenant_config: dict[str, Any]
+    page_context: dict[str, Any] | None
 
     # Conversation
     messages: Annotated[list[AnyMessage], add_messages]
@@ -160,6 +170,9 @@ class AgentState(TypedDict):
     # Final output
     final_response: str | None
     contact_actions: list[dict[str, Any]]
+
+    # Telemetry & observability
+    trace_meta: dict[str, Any]
 
     # Counters and guards
     steps_this_turn: int

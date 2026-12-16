@@ -155,7 +155,15 @@ async def resolve_widget_tenant(
         raise KillSwitchOn("tenant has paused the assistant")
 
     domains = await load_tenant_domains(session, tenant.id)
-    if not origin_allowed(domains, origin, require_widget_origin):
+    norm_req_origin = normalise_origin(origin)
+    admin_preview_origins = (
+        {o for o in (normalise_origin(x) for x in settings.cors_default_origins) if o}
+        if not settings.is_production
+        else set()
+    )
+    if norm_req_origin not in admin_preview_origins and not origin_allowed(
+        domains, origin, require_widget_origin
+    ):
         raise OriginNotAllowed("origin is not registered for this tenant")
 
     await touch_key(key, session)
