@@ -6,7 +6,7 @@ const STEPS = [
   {
     num: "01",
     title: "Chats like a real human",
-    description: "No frustrating menus or rigid buttons. Aqvyn chats naturally with your visitors, remembers context, and guides them directly to the right answer.",
+    description: "No frustrating menus or rigid buttons. Vovrik chats naturally with your visitors, remembers context, and guides them directly to the right answer.",
     icon: MessageCircle
   },
   {
@@ -18,13 +18,13 @@ const STEPS = [
   {
     num: "03",
     title: "Gets leads & bookings",
-    description: "Instead of just answering questions, Aqvyn pushes for the sale and collects contact details automatically straight to your WhatsApp.",
+    description: "Instead of just answering questions, Vovrik pushes for the sale and collects contact details automatically straight to your WhatsApp.",
     icon: ArrowUpRight
   },
   {
     num: "04",
     title: "Learns from customers",
-    description: "See the exact questions Aqvyn couldn't answer, and teach it with one click so it gets smarter every single day.",
+    description: "See the exact questions Vovrik couldn't answer, and teach it with one click so it gets smarter every single day.",
     icon: TrendingUp
   }
 ];

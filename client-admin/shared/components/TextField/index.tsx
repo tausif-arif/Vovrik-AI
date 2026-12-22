@@ -1,5 +1,5 @@
 /**
- * Premium Form TextField Primitive for Aqvyn AI Agent Platform.
+ * Premium Form TextField Primitive for Vovrik AI Agent Platform.
  * - Floating borderless input surface with stacked shadow.
  * - SaaS Orange focus ring indicator.
  * - Stark Ink (#0f172a) text, slate body label, muted helper.

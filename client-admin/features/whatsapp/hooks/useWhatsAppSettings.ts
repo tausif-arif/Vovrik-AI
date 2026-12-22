@@ -24,7 +24,7 @@ export function useWhatsAppSettings() {
   // Test send state
   const [testPhone, setTestPhone] = useState("");
   const [useTemplate, setUseTemplate] = useState(true);
-  const [testMessage, setTestMessage] = useState("Hello from Smart Agent AI!");
+  const [testMessage, setTestMessage] = useState("Hello from Vovrik AI!");
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   useEffect(() => {

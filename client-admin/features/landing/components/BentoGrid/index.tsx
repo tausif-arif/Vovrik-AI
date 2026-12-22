@@ -9,7 +9,7 @@ export function BentoGrid() {
 
   const copyScript = () => {
     navigator.clipboard.writeText(
-      '<script src="https://aqvyn.com/widget.js" data-tenant="your_key" async></script>'
+      '<script src="https://vovrik.com/widget.js" data-tenant="your_key" async></script>'
     );
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -44,12 +44,12 @@ export function BentoGrid() {
               1-Line Embed Script
             </h3>
             <p className="mt-3 text-sm text-gray-400 leading-relaxed">
-              Add Aqvyn to any website or app. Compatible with WordPress, Shopify, Next.js, Webflow, or custom stacks.
+              Add Vovrik AI to any website or app. Compatible with WordPress, Shopify, Next.js, Webflow, or custom stacks.
             </p>
           </div>
 
           <div className="mt-8 p-4 rounded-xl bg-black/80 font-mono text-xs text-gray-300 break-all leading-relaxed">
-            &lt;script src=&quot;https://aqvyn.com/widget.js&quot; data-tenant=&quot;your_key&quot; async&gt;&lt;/script&gt;
+            &lt;script src=&quot;https://vovrik.com/widget.js&quot; data-tenant=&quot;your_key&quot; async&gt;&lt;/script&gt;
           </div>
         </div>
 
@@ -63,7 +63,7 @@ export function BentoGrid() {
               Works with any business
             </h3>
             <p className="mt-3 text-sm text-body leading-relaxed">
-              Upload your documents, link your website, or import your catalog. Aqvyn adapts to your terminology, offerings, and conversion goals.
+              Upload your documents, link your website, or import your catalog. Vovrik adapts to your terminology, offerings, and conversion goals.
             </p>
           </div>
 

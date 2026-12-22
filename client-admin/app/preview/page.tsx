@@ -5,18 +5,6 @@ import { fetchApi } from "../../lib/api";
 import { useSession } from "../../features/auth/hooks/useSession";
 import Link from "next/link";
 
-declare global {
-  namespace JSX {
-    interface IntrinsicElements {
-      "smart-agent-widget": React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement> & {
-        "data-tenant"?: string;
-        "data-api"?: string;
-        "data-inline"?: string;
-      }, HTMLElement>;
-    }
-  }
-}
-
 export default function PreviewPage() {
   const { token } = useSession();
   const [apiKey, setApiKey] = useState<string | null>(null);
@@ -200,7 +188,7 @@ export default function PreviewPage() {
         {/* Footer */}
         <footer className="bg-white border-t border-gray-200 py-12 px-8 text-center text-gray-500">
           <p>© 2026 Smart UI Inc. All rights reserved.</p>
-          <p className="mt-2 text-sm">Scroll around to see how the Aqvyn widget behaves over real content.</p>
+          <p className="mt-2 text-sm">Scroll around to see how the Vovrik AI widget behaves over real content.</p>
         </footer>
       </main>
 

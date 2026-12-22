@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { VovrikLogo } from "../../../../shared/components/VovrikLogo";
 
 export function Navbar() {
   return (
     <header className="w-full bg-white border-b border-hairline sticky top-0 z-50">
       <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
         <Link href="/" className="flex items-center gap-2 select-none">
+          <VovrikLogo size={28} />
           <span className="text-2xl font-black tracking-tight font-sans">
-            <span className="text-primary">A</span>
-            <span className="text-ink">qvyn</span>
+            <span className="text-primary">V</span>
+            <span className="text-ink">ovrik</span>
           </span>
         </Link>
 

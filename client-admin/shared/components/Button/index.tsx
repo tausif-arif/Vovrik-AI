@@ -1,5 +1,5 @@
 /**
- * Button and Card components for Aqvyn AI Agent Platform.
+ * Button and Card components for Vovrik AI Agent Platform.
  * Follows DESIGN.md and RULES.frontend.md:
  * - Pure SaaS light mode (no dark mode, no gradients, no harsh borders).
  * - Primary action uses SaaS Orange (#f97316).

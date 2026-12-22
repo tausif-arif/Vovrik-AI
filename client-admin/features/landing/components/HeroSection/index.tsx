@@ -172,7 +172,7 @@ export function HeroSection() {
             transition={{ duration: 0.6, delay: 0.2 }}
             className="mt-6 text-base sm:text-lg text-body max-w-lg leading-relaxed"
           >
-            Aqvyn is the intelligent conversational agent for your business. It understands customer intent,
+            Vovrik AI is the intelligent conversational agent for your business. It understands customer intent,
             answers from your verified catalog, and guides conversations to direct inquiries and sales.
           </motion.p>
 
@@ -216,7 +216,7 @@ export function HeroSection() {
                   <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full bg-emerald-500 border-2 border-canvas-soft-2" />
                 </div>
                 <div>
-                  <h3 className="text-[15px] font-bold text-ink leading-tight">Aqvyn Agent</h3>
+                  <h3 className="text-[15px] font-bold text-ink leading-tight">Vovrik AI</h3>
                   <p className="text-[11px] text-body font-medium">Replies instantly</p>
                 </div>
               </div>

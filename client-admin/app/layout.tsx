@@ -11,7 +11,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Aqvyn — Autonomous AI Agent Platform",
+  title: "Vovrik AI — Autonomous AI Agent Platform",
   description: "Customer-facing AI agent for high-converting customer engagement.",
 };
 
