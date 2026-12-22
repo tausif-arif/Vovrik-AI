@@ -102,18 +102,14 @@ async def stream_turn(
     await _check_session_rate_limit(request, widget_session, resolved, settings)
     await conversations.require_budget(session, tenant.id, settings)
 
-    user_display = payload.message
-    for marker in [
-        "\n\n[Selected Product Details:",
-        "\n\n[Inquired Product:",
-        "\n\n[Inquired Service:",
-        "\n\n[Selected Offering:",
-        "\n\n[Offering Details:",
-        "\n\n[Context:",
-    ]:
-        if marker in user_display:
-            user_display = user_display.split(marker)[0].strip()
-    user_display = user_display or payload.message
+    import re as _re
+
+    user_display = _re.split(
+        r"\n\n\[(?:Inquired|Selected|Offering|Context)\b",
+        payload.message,
+        maxsplit=1,
+        flags=_re.IGNORECASE,
+    )[0].strip() or payload.message
 
     conversation = await conversations.open_conversation(session, tenant, widget_session)
     await conversations.append_message(session, conversation, "user", user_display)

@@ -673,17 +673,14 @@ class ChatService:
 
     def _clean_user_display_text(self, raw_message: str) -> str:
         """Strip internal context markers injected by widget for display storage."""
-        cleaned = raw_message
-        for marker in [
-            "\n\n[Selected Product Details:",
-            "\n\n[Inquired Product:",
-            "\n\n[Inquired Service:",
-            "\n\n[Selected Offering:",
-            "\n\n[Offering Details:",
-            "\n\n[Context:",
-        ]:
-            if marker in cleaned:
-                cleaned = cleaned.split(marker)[0].strip()
+        import re
+
+        cleaned = re.split(
+            r"\n\n\[(?:Inquired|Selected|Offering|Context)\b",
+            raw_message,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].strip()
         return cleaned or raw_message
 
     async def _extract_initial_tool_context(
@@ -692,22 +689,36 @@ class ChatService:
         """Resolve an untrusted browser offering context strictly by verified DB lookup."""
         if not offering_ctx or not isinstance(offering_ctx, dict):
             return []
-        raw_id = offering_ctx.get("id") or offering_ctx.get("item_id")
-        if not raw_id:
-            return []
-        try:
-            item_uuid = uuid.UUID(str(raw_id))
-        except (ValueError, TypeError):
-            return []
-
-        db_items = await self.repo.get_catalog_items_for_hydration(tenant_id, [item_uuid])
-        row = db_items.get(str(item_uuid))
-        if row is None:
-            return []
-
         from app.agent.tools import _format_catalog_row
+        from app.models.catalog import CatalogItem
 
-        return [{"tool": "search_catalog", "result": [_format_catalog_row(row)]}]
+        raw_id = offering_ctx.get("id") or offering_ctx.get("item_id")
+        if raw_id:
+            try:
+                item_uuid = uuid.UUID(str(raw_id))
+                db_items = await self.repo.get_catalog_items_for_hydration(tenant_id, [item_uuid])
+                row = db_items.get(str(item_uuid))
+                if row is not None:
+                    return [{"tool": "search_catalog", "result": [_format_catalog_row(row)]}]
+            except (ValueError, TypeError):
+                pass
+
+        raw_name = str(offering_ctx.get("name") or "").strip()
+        if raw_name:
+            stmt = (
+                select(CatalogItem)
+                .where(
+                    CatalogItem.tenant_id == tenant_id,
+                    CatalogItem.status == "active",
+                    CatalogItem.is_published.is_(True),
+                    CatalogItem.name == raw_name,
+                )
+                .limit(1)
+            )
+            row = (await self.session.execute(stmt)).scalar_one_or_none()
+            if row is not None:
+                return [{"tool": "search_catalog", "result": [_format_catalog_row(row)]}]
+        return []
 
     async def _record_content_gap(
         self,

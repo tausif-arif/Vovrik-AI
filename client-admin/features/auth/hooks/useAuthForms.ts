@@ -11,7 +11,7 @@
 import { useState } from "react";
 
 import { ApiError } from "../../../shared/api/client";
-import { login, signup, type SignupInput } from "../api/authApi";
+import { login, requestSignupOtp, verifySignupOtp, type SignupInput } from "../api/authApi";
 import { useSession } from "./useSession";
 
 export const MIN_PASSWORD_LENGTH = 10;
@@ -25,14 +25,29 @@ export function suggestSlug(tenantName: string): string {
     .slice(0, 48);
 }
 
+function resolveTenantName(input: SignupInput): string {
+  const raw = input.tenantName?.trim();
+  if (raw) return raw;
+  const parts = input.email.split("@");
+  if (parts.length === 2) {
+    const domain = parts[1].split(".")[0];
+    if (["gmail", "yahoo", "hotmail", "outlook"].includes(domain.toLowerCase())) {
+      return `${parts[0]}'s Workspace`;
+    }
+    return domain.charAt(0).toUpperCase() + domain.slice(1);
+  }
+  return "My Workspace";
+}
+
 export function useSignupForm() {
   const { setSession } = useSession();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [otpEmail, setOtpEmail] = useState<string | null>(null);
+  const [resendIn, setResendIn] = useState(0);
 
-  /** Resolves true only when a session was created. Screens navigate on true. */
-  async function submit(input: SignupInput): Promise<boolean> {
+  async function requestOtp(input: SignupInput): Promise<boolean> {
     setError(null);
     setFieldErrors({});
 
@@ -47,27 +62,39 @@ export function useSignupForm() {
 
     setSubmitting(true);
     try {
-      // Auto-generate missing fields so the UI can be super minimal
-      let finalTenantName = input.tenantName;
-      if (!finalTenantName || !finalTenantName.trim()) {
-        const parts = input.email.split("@");
-        if (parts.length === 2) {
-          const domain = parts[1].split(".")[0];
-          if (["gmail", "yahoo", "hotmail", "outlook"].includes(domain.toLowerCase())) {
-            finalTenantName = `${parts[0]}'s Workspace`;
-          } else {
-            finalTenantName = domain.charAt(0).toUpperCase() + domain.slice(1);
-          }
-        } else {
-          finalTenantName = "My Workspace";
-        }
-      }
-
-      const session = await signup({
+      const res = await requestSignupOtp({
         ...input,
-        tenantName: finalTenantName,
-        acceptedTerms: true, // Auto-accept if hidden from UI
+        tenantName: resolveTenantName(input),
+        acceptedTerms: true,
       });
+      setOtpEmail(res.email);
+      setResendIn(res.resend_in);
+      return true;
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        setError(caught.message);
+        setFieldErrors(caught.fieldErrors);
+      } else {
+        setError("Something went wrong. Please try again.");
+      }
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function verifyOtp(email: string, code: string): Promise<boolean> {
+    setError(null);
+    setFieldErrors({});
+    const cleanCode = code.replace(/\D/g, "");
+    if (cleanCode.length !== 6) {
+      setFieldErrors({ code: "Enter the 6-digit code from your email." });
+      return false;
+    }
+
+    setSubmitting(true);
+    try {
+      const session = await verifySignupOtp(email, cleanCode);
       setSession(session.user as any, session.access_token);
       return true;
     } catch (caught) {
@@ -83,7 +110,23 @@ export function useSignupForm() {
     }
   }
 
-  return { submit, submitting, error, fieldErrors };
+  function resetOtpStep() {
+    setOtpEmail(null);
+    setError(null);
+    setFieldErrors({});
+  }
+
+  return {
+    submit: requestOtp,
+    requestOtp,
+    verifyOtp,
+    resetOtpStep,
+    otpEmail,
+    resendIn,
+    submitting,
+    error,
+    fieldErrors,
+  };
 }
 
 export function useLoginForm() {

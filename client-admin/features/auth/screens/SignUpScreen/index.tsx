@@ -10,10 +10,16 @@ export function SignUpScreen() {
     setEmail,
     password,
     setPassword,
+    otpCode,
+    setOtpCode,
+    otpEmail,
+    cooldown,
     submitting,
     error,
     fieldErrors,
     handleSubmit,
+    handleResend,
+    handleChangeEmail,
   } = useSignUp();
 
   return (
@@ -23,10 +29,16 @@ export function SignUpScreen() {
         setEmail={setEmail}
         password={password}
         setPassword={setPassword}
+        otpCode={otpCode}
+        setOtpCode={setOtpCode}
+        otpEmail={otpEmail}
+        cooldown={cooldown}
         submitting={submitting}
         error={error}
         fieldErrors={fieldErrors}
         onSubmit={handleSubmit}
+        onResend={handleResend}
+        onChangeEmail={handleChangeEmail}
       />
       <BrandHeroPanel />
     </main>

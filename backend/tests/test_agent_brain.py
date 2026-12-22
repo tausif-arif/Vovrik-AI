@@ -592,3 +592,56 @@ def test_build_dynamic_task_flows_skips_external_registration_kyc_forms():
     assert "register_for_marathon" not in flows
     assert "ask_callback" in flows
     assert flows["ask_callback"]["required_slots"] == ["name", "phone"]
+
+
+@pytest.mark.asyncio
+async def test_respond_node_falls_back_to_fast_tier_and_source_url():
+    from app.agent.graph import respond_node
+
+    calls: list[str] = []
+    llm = MagicMock()
+
+    fast_res = MagicMock()
+    fast_res.json = MagicMock(
+        return_value={"prose": "Register at https://thegoldenpagoda.com/", "chips": ["Race categories"]}
+    )
+
+    async def complete_with_fast_fallback(messages, *, tier, purpose, **kwargs):
+        calls.append(tier)
+        if tier == "strong":
+            raise RuntimeError("rate limited")
+        return fast_res
+
+    llm.complete = complete_with_fast_fallback
+    state = _base_state("Registration portal")
+    state["tenant_config"] = {
+        "business_name": "Golden Pagoda Marathon 2027",
+        "source_url": "https://thegoldenpagoda.com/",
+    }
+    state["understanding"] = UserUnderstanding(
+        intent=Intent(primary_intent="ask_knowledge"),
+        needs_tools=True,
+    )
+
+    out = await respond_node(state, {"configurable": {"llm": llm}})
+    assert calls == ["strong", "fast"]
+    assert "https://thegoldenpagoda.com/" in out["final_response"]
+
+    # When both tiers fail, source_url is still surfaced instead of a generic error.
+    async def complete_all_fail(messages, *, tier, purpose, **kwargs):
+        raise RuntimeError("outage")
+
+    llm.complete = complete_all_fail
+    out_offline = await respond_node(state, {"configurable": {"llm": llm}})
+    assert "https://thegoldenpagoda.com/" in out_offline["final_response"]
+
+
+def test_clean_user_display_text_strips_dynamic_offering_markers():
+    from app.features.chat.service import ChatService
+
+    svc = ChatService(session=AsyncMock())
+    raw = (
+        "Tell me more about Golden Pagoda Marathon 2027\n\n"
+        "[Inquired Marathon Event:\n- Name: Golden Pagoda Marathon 2027]"
+    )
+    assert svc._clean_user_display_text(raw) == "Tell me more about Golden Pagoda Marathon 2027"

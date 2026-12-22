@@ -129,6 +129,13 @@ class Settings(BaseSettings):
     langfuse_host: str = "https://cloud.langfuse.com"
     sentry_dsn: str | None = None
 
+    # --- transactional email (Resend) --------------------------------------
+    resend_key: str | None = None
+    resend_from_email: str = "Aqvyn <onboarding@resend.dev>"
+    otp_ttl_seconds: int = 600
+    otp_resend_cooldown_seconds: int = 60
+    otp_max_verify_attempts: int = 5
+
     # --- meta whatsapp -----------------------------------------------------
     meta_app_id: str | None = None
     meta_app_secret: str | None = None

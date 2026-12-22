@@ -20,6 +20,8 @@ Architectural Standards & Security Rules:
 from __future__ import annotations
 
 import hashlib
+import hmac
+import json
 import re
 import secrets
 import uuid
@@ -35,11 +37,13 @@ from app.errors import (
     BadCredentials,
     Conflict,
     NotFound,
+    RateLimited,
     Unauthorized,
     ValidationFailed,
 )
 from app.features.auth.models import Membership, User
 from app.features.auth.repository import AuthRepository
+from app.integrations.email import render_signup_otp_email, send_email
 from app.integrations.kv import KvStore
 from app.integrations.passwords import hash_password, needs_rehash, verify_password
 from app.models.tenant import RefreshToken, Tenant
@@ -353,50 +357,33 @@ class AuthService:
             family_id=stored.family_id,
         )
 
-    async def signup(
+    async def _provision_user_and_tenant(
         self,
+        *,
         settings: Settings,
-        kv: KvStore,
         email: str,
-        password: str,
+        password_hash: str,
         tenant_name: str,
         vertical_pack_slug: str | None = None,
         tenant_slug: str | None = None,
         brand_color: str | None = None,
         display_name: str | None = None,
-        accepted_terms: bool = False,
         user_agent: str | None = None,
         ip_hash: str | None = None,
     ) -> AuthResult:
-        """Onboard a new business tenant and create its primary owner user.
-        
-        Universal Business Support:
-            Accepts any business type without artificial industry restrictions.
-        """
-        if not settings.signup_enabled:
-            raise NotFound("signup is not available")
-        if not accepted_terms:
-            raise ValidationFailed("you must accept the terms to create an account")
-        if len(password) < settings.password_min_length:
-            raise ValidationFailed(
-                f"password must be at least {settings.password_min_length} characters"
-            )
-
-        email = email.strip().lower()
+        """Create tenant workspace, owner user, membership, and issue session tokens."""
         existing = await self.repo.get_user_by_email(email)
         if existing is not None:
-            raise BadCredentials("email or password is incorrect")
+            raise Conflict("An account with this email already exists. Please log in instead.")
 
         slug = (tenant_slug or slugify_tenant_name(tenant_name)).strip().lower()
         if slug in _RESERVED_SLUGS:
             raise ValidationFailed(f"'{slug}' is a reserved name, please pick another")
-            
+
         taken = await self.repo.get_tenant_by_slug(slug)
         if taken is not None:
-            raise Conflict(f"the workspace name '{slug}' is already taken")
+            slug = f"{slug}-{secrets.token_hex(3)}"[:48]
 
-        # Any business can sign up. If they specify a custom business type, store it.
-        # Fall back gracefully to the default pack for the database schema constraint.
         pack = (vertical_pack_slug or DEFAULT_VERTICAL_PACK).strip().lower()
         pack_def = await self.repo.get_vertical_pack_definition(pack)
         if not pack_def:
@@ -418,28 +405,211 @@ class AuthService:
             "brand_color": _brand_colour(brand_color),
         }
 
-        # 1. Create the tenant workspace
         tenant = await self.repo.create_tenant(
             slug=slug,
             name=name,
             vertical_pack_slug=pack,
             settings=tenant_settings,
         )
-
-        # 2. Create the user
         user = await self.repo.create_user(
             email=email,
-            password_hash=hash_password(password),
-            display_name=(display_name or tenant_name.strip())[:255],
+            password_hash=password_hash,
+            display_name=(display_name or name)[:255],
         )
-
-        # 3. Create the owner membership
         await self.repo.create_membership(user.id, tenant.id, role="owner")
         await self.session.flush()
 
-        # 4. Issue authenticated session
         return await self._issue_session(
             settings, user, tenant.id, "owner", user_agent, ip_hash, family_id=None
+        )
+
+    @staticmethod
+    def _otp_storage_key(email: str) -> str:
+        digest = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+        return f"otp:signup:{digest}"
+
+    @staticmethod
+    def _otp_cooldown_key(email: str) -> str:
+        digest = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+        return f"otp:signup:cd:{digest}"
+
+    @staticmethod
+    def _hash_otp_code(settings: Settings, email: str, code: str) -> str:
+        msg = f"{email.strip().lower()}:{code.strip()}".encode()
+        return hmac.new(settings.jwt_secret.encode(), msg, hashlib.sha256).hexdigest()
+
+    async def request_signup_otp(
+        self,
+        *,
+        settings: Settings,
+        kv: KvStore,
+        email: str,
+        password: str,
+        tenant_name: str,
+        vertical_pack_slug: str | None = None,
+        tenant_slug: str | None = None,
+        brand_color: str | None = None,
+        display_name: str | None = None,
+        accepted_terms: bool = False,
+    ) -> dict[str, Any]:
+        """Validate signup fields, send a 6-digit email OTP via Resend, and cache pending data."""
+        if not settings.signup_enabled:
+            raise NotFound("signup is not available")
+        if not accepted_terms:
+            raise ValidationFailed("you must accept the terms to create an account")
+        if len(password) < settings.password_min_length:
+            raise ValidationFailed(
+                f"password must be at least {settings.password_min_length} characters"
+            )
+
+        clean_email = email.strip().lower()
+        existing = await self.repo.get_user_by_email(clean_email)
+        if existing is not None:
+            raise Conflict("An account with this email already exists. Please log in instead.")
+
+        slug = (tenant_slug or slugify_tenant_name(tenant_name)).strip().lower()
+        if slug in _RESERVED_SLUGS:
+            raise ValidationFailed(f"'{slug}' is a reserved name, please pick another")
+
+        validated_colour = _brand_colour(brand_color)
+
+        cd_key = self._otp_cooldown_key(clean_email)
+        if await kv.get(cd_key):
+            raise RateLimited(
+                f"Please wait {settings.otp_resend_cooldown_seconds} seconds before requesting another code.",
+                headers={"Retry-After": str(settings.otp_resend_cooldown_seconds)},
+            )
+
+        code = f"{secrets.randbelow(900000) + 100000}"
+        pending_payload = {
+            "email": clean_email,
+            "code_hash": self._hash_otp_code(settings, clean_email, code),
+            "password_hash": hash_password(password),
+            "tenant_name": tenant_name.strip(),
+            "tenant_slug": tenant_slug,
+            "vertical_pack_slug": vertical_pack_slug,
+            "brand_color": validated_colour,
+            "display_name": display_name,
+            "attempts": 0,
+        }
+
+        ttl_seconds = max(120, int(settings.otp_ttl_seconds))
+        ttl_minutes = max(1, ttl_seconds // 60)
+        subject, html_body, text_body = render_signup_otp_email(
+            code=code,
+            recipient_email=clean_email,
+            ttl_minutes=ttl_minutes,
+        )
+        await send_email(
+            api_key=settings.resend_key,
+            from_email=settings.resend_from_email,
+            to_email=clean_email,
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+        )
+
+        otp_key = self._otp_storage_key(clean_email)
+        await kv.set(otp_key, json.dumps(pending_payload), ttl_seconds=ttl_seconds)
+        await kv.set(cd_key, "1", ttl_seconds=max(10, int(settings.otp_resend_cooldown_seconds)))
+
+        return {
+            "email": clean_email,
+            "expires_in": ttl_seconds,
+            "resend_in": int(settings.otp_resend_cooldown_seconds),
+        }
+
+    async def verify_signup_otp(
+        self,
+        *,
+        settings: Settings,
+        kv: KvStore,
+        email: str,
+        code: str,
+        user_agent: str | None = None,
+        ip_hash: str | None = None,
+    ) -> AuthResult:
+        """Verify the 6-digit OTP and create the verified user + workspace."""
+        clean_email = email.strip().lower()
+        clean_code = "".join(ch for ch in code if ch.isdigit())
+        if len(clean_code) != 6:
+            raise ValidationFailed("Enter the 6-digit verification code sent to your email.")
+
+        otp_key = self._otp_storage_key(clean_email)
+        raw_pending = await kv.get(otp_key)
+        if not raw_pending:
+            raise ValidationFailed("Verification code expired or not found. Please request a new code.")
+
+        try:
+            pending = json.loads(raw_pending)
+        except Exception:
+            await kv.delete(otp_key)
+            raise ValidationFailed("Verification challenge is invalid. Please request a new code.")
+
+        expected_hash = str(pending.get("code_hash") or "")
+        presented_hash = self._hash_otp_code(settings, clean_email, clean_code)
+        if not hmac.compare_digest(expected_hash, presented_hash):
+            attempts = int(pending.get("attempts") or 0) + 1
+            if attempts >= int(settings.otp_max_verify_attempts):
+                await kv.delete(otp_key)
+                raise RateLimited("Too many incorrect verification codes. Please request a new code.")
+            pending["attempts"] = attempts
+            await kv.set(otp_key, json.dumps(pending), ttl_seconds=max(120, int(settings.otp_ttl_seconds)))
+            raise ValidationFailed("Incorrect verification code. Please check your email and try again.")
+
+        await kv.delete(otp_key)
+        await kv.delete(self._otp_cooldown_key(clean_email))
+
+        return await self._provision_user_and_tenant(
+            settings=settings,
+            email=clean_email,
+            password_hash=pending["password_hash"],
+            tenant_name=pending["tenant_name"],
+            vertical_pack_slug=pending.get("vertical_pack_slug"),
+            tenant_slug=pending.get("tenant_slug"),
+            brand_color=pending.get("brand_color"),
+            display_name=pending.get("display_name"),
+            user_agent=user_agent,
+            ip_hash=ip_hash,
+        )
+
+    async def signup(
+        self,
+        settings: Settings,
+        kv: KvStore,
+        email: str,
+        password: str,
+        tenant_name: str,
+        vertical_pack_slug: str | None = None,
+        tenant_slug: str | None = None,
+        brand_color: str | None = None,
+        display_name: str | None = None,
+        accepted_terms: bool = False,
+        user_agent: str | None = None,
+        ip_hash: str | None = None,
+    ) -> AuthResult:
+        """Onboard a new business tenant and create its primary owner user."""
+        if not settings.signup_enabled:
+            raise NotFound("signup is not available")
+        if not accepted_terms:
+            raise ValidationFailed("you must accept the terms to create an account")
+        if len(password) < settings.password_min_length:
+            raise ValidationFailed(
+                f"password must be at least {settings.password_min_length} characters"
+            )
+
+        clean_email = email.strip().lower()
+        return await self._provision_user_and_tenant(
+            settings=settings,
+            email=clean_email,
+            password_hash=hash_password(password),
+            tenant_name=tenant_name,
+            vertical_pack_slug=vertical_pack_slug,
+            tenant_slug=tenant_slug,
+            brand_color=brand_color,
+            display_name=display_name,
+            user_agent=user_agent,
+            ip_hash=ip_hash,
         )
 
     async def get_user(self, user_id: uuid.UUID) -> User:

@@ -28,6 +28,36 @@ export type SignupInput = {
   acceptedTerms: boolean;
 };
 
+export type SignupOtpResponse = {
+  email: string;
+  expires_in: number;
+  resend_in: number;
+};
+
+export const requestSignupOtp = (input: SignupInput) =>
+  apiFetch<SignupOtpResponse>("/v1/auth/signup/request-otp", {
+    method: "POST",
+    anonymous: true,
+    body: {
+      email: input.email,
+      password: input.password,
+      tenant_name: input.tenantName,
+      tenant_slug: input.tenantSlug || undefined,
+      display_name: input.displayName || undefined,
+      vertical_pack: input.verticalPack || input.businessType || undefined,
+      business_type: input.businessType || input.verticalPack || undefined,
+      brand_color: input.brandColor || undefined,
+      accepted_terms: input.acceptedTerms,
+    },
+  });
+
+export const verifySignupOtp = (email: string, code: string) =>
+  apiFetch<SessionResponse>("/v1/auth/signup/verify-otp", {
+    method: "POST",
+    anonymous: true,
+    body: { email, code },
+  });
+
 export const signup = (input: SignupInput) =>
   apiFetch<SessionResponse>("/v1/auth/signup", {
     method: "POST",

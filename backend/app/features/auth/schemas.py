@@ -31,6 +31,23 @@ class SignupRequest(BaseModel):
     accepted_terms: bool
 
 
+class SignupOtpResponse(BaseModel):
+    """Result returned after sending a signup OTP verification email."""
+
+    email: str
+    expires_in: int
+    resend_in: int
+
+
+class VerifySignupOtpRequest(BaseModel):
+    """Verify the 6-digit email OTP to finalize account & workspace creation."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=12)
+
+
 class UserProfile(BaseModel):
     user_id: str
     email: str
@@ -94,8 +111,10 @@ __all__ = [
     "MeResponse",
     "RefreshRequest",
     "SessionResponse",
+    "SignupOtpResponse",
     "SignupRequest",
     "SwitchTenantRequest",
     "TenantResponse",
     "UserProfile",
+    "VerifySignupOtpRequest",
 ]

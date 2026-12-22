@@ -17,9 +17,11 @@ from app.features.auth.schemas import (
     MeResponse,
     RefreshRequest,
     SessionResponse,
+    SignupOtpResponse,
     SignupRequest,
     SwitchTenantRequest,
     TenantResponse,
+    VerifySignupOtpRequest,
 )
 from app.features.auth.service import (
     AuthResult,
@@ -73,6 +75,61 @@ def _session_response(result: AuthResult) -> SessionResponse:
     )
 
 
+@router.post("/signup/request-otp", response_model=SignupOtpResponse)
+async def signup_request_otp_endpoint(
+    payload: SignupRequest,
+    request: Request,
+    session: bypass_session_dep,
+    settings: settings_dep,
+) -> SignupOtpResponse:
+    """Send a 6-digit email verification code before creating the account."""
+    kv: KvStore = get_kv(request)
+    service = AuthService(session)
+    data = await service.request_signup_otp(
+        kv=kv,
+        settings=settings,
+        email=payload.email,
+        password=payload.password,
+        tenant_name=payload.tenant_name,
+        tenant_slug=payload.tenant_slug,
+        display_name=payload.display_name,
+        accepted_terms=payload.accepted_terms,
+        vertical_pack_slug=payload.vertical_pack or payload.business_type,
+        brand_color=payload.brand_color,
+    )
+    return SignupOtpResponse(**data)
+
+
+@router.post("/signup/verify-otp", response_model=SessionResponse)
+async def signup_verify_otp_endpoint(
+    request: Request,
+    response: Response,
+    payload: VerifySignupOtpRequest,
+    session: bypass_session_dep,
+    settings: settings_dep,
+) -> SessionResponse:
+    """Verify the email OTP, provision the tenant and owner user, and sign in."""
+    kv: KvStore = get_kv(request)
+    service = AuthService(session)
+    result = await service.verify_signup_otp(
+        kv=kv,
+        settings=settings,
+        email=payload.email,
+        code=payload.code,
+        user_agent=request.headers.get("user-agent"),
+        ip_hash=_client_ip_hash(request, settings.visitor_hash_salt),
+    )
+    await session.commit()
+
+    _set_refresh_cookie(
+        response,
+        result.refresh_token,
+        settings.refresh_token_ttl_days * 86400,
+        settings.is_production,
+    )
+    return _session_response(result)
+
+
 @router.post("/signup", response_model=SessionResponse)
 async def signup_endpoint(
     request: Request,
@@ -104,7 +161,7 @@ async def signup_endpoint(
         response,
         result.refresh_token,
         settings.refresh_token_ttl_days * 86400,
-        settings.cookie_secure,
+        settings.is_production,
     )
     return _session_response(result)
 

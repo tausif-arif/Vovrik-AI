@@ -233,10 +233,11 @@ class TenantService:
                 "type": "suggestion",
             })
 
-        # 2. Build featured products & services (offerings) for widget home tab
+        # 2. Build featured products & services (offerings) and pre-assign UUIDs
         featured_block_items: list[dict[str, Any]] = []
         raw_offerings = [o for o in (payload.offerings or []) if isinstance(o, dict)]
-        for item in raw_offerings[:6]:
+        offering_uuids: list[uuid.UUID] = [uuid.uuid4() for _ in raw_offerings]
+        for idx, item in enumerate(raw_offerings[:6]):
             item_name = str(item.get("name") or "Offering").strip()
             item_type = str(item.get("entity_type") or item.get("type") or "Product")
             price_val = None
@@ -246,7 +247,7 @@ class TenantService:
                 price_val = item.get("attributes", {}).get("price")
 
             featured_block_items.append({
-                "id": item_name,
+                "id": str(offering_uuids[idx]),
                 "name": item_name,
                 "entity_type": item_type,
                 "description": str(item.get("description") or "")[:200],
@@ -351,6 +352,7 @@ class TenantService:
                 media = [{"url": item["image_url"], "type": "image"}]
 
             catalog_item = CatalogItem(
+                id=offering_uuids[i],
                 tenant_id=tenant_id,
                 name=name,
                 slug=slug,

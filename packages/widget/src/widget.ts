@@ -1564,9 +1564,6 @@ class SmartAgentWidget extends HTMLElement {
             currency: item.currency || '₹',
             attributes: item.attributes || {}
         };
-        const priceDetail = item.price_min ? `\n- Pricing: ${(item.currency || '₹')} ${item.price_min}` : '';
-        const promptWithDetails = `${q}\n\n[Inquired ${category}:\n- Name: ${item.name}\n- Category: ${category}\n- Description: ${item.description || 'N/A'}${priceDetail}\n- Specifications: ${JSON.stringify(item.attributes || {})}]`;
-
         this.openChatWithText('');
         this.chatInput.value = '';
         this.addMessage({
@@ -1578,7 +1575,7 @@ class SmartAgentWidget extends HTMLElement {
         this.chatInput.disabled = true;
         this.sendBtn.disabled = true;
         try {
-            await this.sendMessage(promptWithDetails, offeringContext);
+            await this.sendMessage(q, offeringContext);
         } finally {
             this.chatInput.disabled = false;
             this.sendBtn.disabled = false;
@@ -1872,7 +1869,7 @@ class SmartAgentWidget extends HTMLElement {
 customElements.define('smart-agent-widget', SmartAgentWidget);
 
 // Auto-inject
-(function() {
+(function () {
     const scriptTag = document.currentScript;
     let tenant = 'wk_test';
     let api = 'http://localhost:8000';

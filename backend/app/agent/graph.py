@@ -22,6 +22,7 @@ Graph topology is unchanged:
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Literal
 
@@ -45,6 +46,33 @@ from app.agent.tools import (
 )
 from app.llm.router import LLMRouter
 from app.llm.base import Message, cost_usd
+
+logger = logging.getLogger("app.agent.graph")
+
+MAX_KNOWLEDGE_CONTEXT_CHARS = 3500
+
+
+def _compact_catalog_for_prompt(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    compact: list[dict[str, Any]] = []
+    for item in items[:3]:
+        entry: dict[str, Any] = {
+            "id": item.get("id"),
+            "entity_type": item.get("entity_type"),
+            "name": item.get("name"),
+        }
+        desc = str(item.get("description") or "").strip()
+        if desc:
+            entry["description"] = desc[:220]
+        if item.get("price_min") is not None:
+            entry["price_min"] = item.get("price_min")
+            entry["currency"] = item.get("currency")
+        if item.get("location"):
+            entry["location"] = item.get("location")
+        if item.get("attributes"):
+            attrs_str = json.dumps(item.get("attributes"))
+            entry["attributes"] = item.get("attributes") if len(attrs_str) <= 320 else {"summary": attrs_str[:320]}
+        compact.append(entry)
+    return compact
 
 
 def _accumulate_trace(
@@ -593,10 +621,13 @@ async def respond_node(state: AgentState, config: RunnableConfig) -> dict:
             catalog_items = tr["result"][:3]  # max 3
             context_parts.append(
                 "CATALOG ITEMS (use these IDs, do not invent new ones):\n"
-                + json.dumps(catalog_items, indent=2)
+                + json.dumps(_compact_catalog_for_prompt(catalog_items), indent=2)
             )
         elif tr["tool"] == "search_knowledge" and tr["result"]:
-            context_parts.append(f"KNOWLEDGE:\n{tr['result']}")
+            know_text = str(tr["result"])
+            if len(know_text) > MAX_KNOWLEDGE_CONTEXT_CHARS:
+                know_text = know_text[:MAX_KNOWLEDGE_CONTEXT_CHARS] + "\n...[truncated]"
+            context_parts.append(f"KNOWLEDGE:\n{know_text}")
         elif tr["tool"] == "capture_lead" and tr.get("result"):
             lead_res = tr["result"]
             if lead_res.get("lead_captured"):
@@ -704,6 +735,9 @@ Return your answer as JSON:
         if page_parts:
             page_note = "\nVisitor current page: " + ", ".join(page_parts)
 
+    source_url = str(tenant_config.get("source_url") or "").strip()
+    website_note = f"\nOfficial website URL: {source_url}" if source_url else ""
+
     sys_prompt = f"""\
 You are {persona_name} — the AI guide for {tenant_config.get('business_name', 'this business')}.
 {language_instruction}
@@ -713,18 +747,19 @@ CAPABILITIES:
 - You CANNOT submit online registrations, complete sign-ups, process payments, or modify external bookings/databases.
 
 RULES:
-- NEVER invent facts, prices, phone numbers, distances, URLs, or item names not in the context below.
+- NEVER invent facts, prices, distances, phone numbers, URLs, or item names not explicitly present in the context below.
 - NEVER claim that a registration, booking, order, or request has been "noted", "received", "confirmed", or "submitted", or that our team will "reach out/contact shortly", UNLESS `LEAD CAPTURED:` appears in the context below OR all required slots of a configured task just completed above.
 - NEVER ask the user to type personal registration-form fields (such as age, gender, date of birth, address, ID numbers, t-shirt size, or payment info), and NEVER say you are completing or finishing their registration inside chat.
-- If the user asks to register, book, or sign up (and `LEAD CAPTURED:` is NOT in context):
-  * Clearly explain in 1 sentence that registration is completed on the official website/portal (not inside chat), and include the exact registration URL or portal steps from KNOWLEDGE / CATALOG ITEMS if present (or tell them to open the site's registration portal).
-  * Answer or list any helpful event/category details from context (e.g. race categories), and ONLY mention they can share their name and phone/email if they want a human team member to contact them.
-- When you ask a question that has known options in the context (for example race distances, ticket tiers, or categories), put those exact options in "chips" so the user can tap one directly instead of generic chips like "Contact team".
+- If the user asks how to register, book, or sign up (and `LEAD CAPTURED:` is NOT in context):
+  * Clearly explain in 1 sentence that registration happens on the official website (not inside chat), and include the exact registration URL from KNOWLEDGE if present, or otherwise include the Official website URL ({source_url or "on the website"}) directly in prose so the visitor can click it.
+  * Only offer to save a callback if you mention they can share their name and phone/email — keep it brief and optional.
+- Keep "chips" to 2-3 short follow-up questions (<= 4 words) that can actually be answered from KNOWLEDGE / CATALOG ITEMS (e.g. "Race categories", "Event date & venue", "Organizer contact"). NEVER invent action/navigation chips like "Registration portal", "Share contact info", or "Back to marathon".
 - Only quote a price or fee if a number/currency actually appears in context; otherwise omit pricing completely (never force "Price on request" on events, portals, or informational items).
 - Be warm, concise, and conversational.
 - Do NOT re-greet (no "Namaste", "Hello" at the start).
 - Match the user's register (formal/casual).
 - Ask AT MOST ONE question. If asking, make it the very last sentence.
+{website_note}
 {page_note}
 {slot_summary}
 
@@ -733,25 +768,57 @@ RULES:
 {task_instruction}
 """
     messages_for_llm: list[Message] = [Message(role="system", content=sys_prompt)]
-    for msg in state["messages"][-8:]:
+    for msg in state["messages"][-6:]:
+        content = str(msg.content or "")[:480]
         if isinstance(msg, HumanMessage):
-            messages_for_llm.append(Message(role="user", content=msg.content))
+            messages_for_llm.append(Message(role="user", content=content))
         elif isinstance(msg, AIMessage):
-            messages_for_llm.append(Message(role="assistant", content=msg.content))
+            messages_for_llm.append(Message(role="assistant", content=content))
 
     trace_meta = dict(state.get("trace_meta") or {})
-    try:
-        result = await llm.complete(
-            messages=messages_for_llm,
-            tier="strong",
-            purpose="compose",
-            json_mode=True,
-            max_tokens=1200,
-        )
-        trace_meta = _accumulate_trace(trace_meta, llm_result=result)
-        raw = result.json()
-    except Exception:
-        raw = {"prose": "I'm having a little trouble right now. Please try again or contact us."}
+    raw: dict[str, Any] | None = None
+    last_exc: Exception | None = None
+    for compose_tier in ("strong", "fast"):
+        try:
+            result = await llm.complete(
+                messages=messages_for_llm,
+                tier=compose_tier,
+                purpose="compose",
+                json_mode=True,
+                max_tokens=900,
+            )
+            trace_meta = _accumulate_trace(trace_meta, llm_result=result)
+            parsed = result.json()
+            if isinstance(parsed, dict) and (parsed.get("prose") or parsed.get("summary") or parsed.get("days")):
+                raw = parsed
+                break
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("compose_attempt_failed tier=%s error=%s", compose_tier, type(exc).__name__)
+            continue
+
+    if raw is None:
+        if last_exc is not None:
+            logger.warning("compose_all_tiers_failed error=%s", type(last_exc).__name__)
+        if source_url:
+            raw = {
+                "prose": f"For the latest details and online registration, please visit the official website: {source_url}",
+                "offerings": [item["id"] for item in catalog_items[:2] if item.get("id")],
+                "chips": [],
+            }
+        elif catalog_items:
+            names = ", ".join(str(item.get("name") or "") for item in catalog_items[:2] if item.get("name"))
+            raw = {
+                "prose": f"Here is what I found related to your question: {names}.",
+                "offerings": [item["id"] for item in catalog_items[:2] if item.get("id")],
+                "chips": [],
+            }
+        else:
+            raw = {"prose": "I'm having a little trouble right now. Please try again or reach out using the contact options below."}
+            if not contact_actions:
+                configured = _valid_contact_actions(tenant_config)
+                if configured:
+                    contact_actions = configured
 
     # Convert LLM JSON output to rich blocks
     blocks = _json_to_blocks(raw, catalog_items, contact_actions, active_task)
