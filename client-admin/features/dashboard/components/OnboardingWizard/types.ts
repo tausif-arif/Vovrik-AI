@@ -25,6 +25,7 @@ export interface CrawlResponse {
   business_name?: string;
   business_description?: string;
   business_type?: string;
+  brand_color?: string;
   greeting?: string;
   chips?: string[];
   offerings?: OfferingItem[];
