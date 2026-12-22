@@ -1,19 +1,7 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
-import { fetchApi } from "../../../../lib/api";
-
-declare global {
-  namespace JSX {
-    interface IntrinsicElements {
-      "smart-agent-widget": React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement> & {
-        "data-tenant"?: string;
-        "data-api"?: string;
-        "data-inline"?: string;
-      }, HTMLElement>;
-    }
-  }
-}
+import { Loader2, X } from "lucide-react";
+import { usePlayground } from "./hooks/usePlayground";
 
 interface PlaygroundProps {
   isOpen: boolean;
@@ -21,83 +9,35 @@ interface PlaygroundProps {
 }
 
 export default function Playground({ isOpen, onClose }: PlaygroundProps) {
-  const [apiKey, setApiKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const widgetContainerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let mounted = true;
-    async function loadKey() {
-      try {
-        const keys = await fetchApi("/admin/api-keys");
-        let fullKey = localStorage.getItem("sa_playground_key");
-
-        if (fullKey) {
-          const prefix = fullKey.split("_")[2];
-          const isActive = keys.some((k: any) => k.prefix === prefix && k.is_active);
-          if (!isActive) fullKey = null;
-        }
-
-        if (!fullKey) {
-          const newKey = await fetchApi("/admin/api-keys", {
-            method: "POST",
-            body: JSON.stringify({ label: "Playground Key", key_type: "widget_public" })
-          });
-          fullKey = newKey.key;
-          localStorage.setItem("sa_playground_key", fullKey!);
-        }
-        
-        if (mounted) setApiKey(fullKey);
-      } catch (e: any) {
-        if (mounted) setError(e.message || "Failed to load widget key");
-      }
-    }
-    
-    if (isOpen && !apiKey) {
-      loadKey();
-    }
-    
-    return () => { mounted = false; };
-  }, [isOpen, apiKey]);
-
-  useEffect(() => {
-    // Inject the widget script if it's not already there
-    if (isOpen && apiKey && !document.querySelector('script[src="/widget.js"]')) {
-      const script = document.createElement("script");
-      script.src = "/widget.js";
-      script.async = true;
-      document.body.appendChild(script);
-    }
-  }, [isOpen, apiKey]);
-
-  // When playground closes, we could theoretically destroy the widget, but the web component
-  // encapsulate its state. The easiest way is to just hide it or completely remove it.
+  const { apiKey, loading, error, hostRef } = usePlayground(isOpen, onClose);
   if (!isOpen) return null;
 
   return (
-    <>
-      {/* Semi-transparent overlay to indicate playground mode in admin */}
-      <div className="fixed inset-0 bg-ink/10 backdrop-blur-[1px] z-[9999]" onClick={onClose} />
-      
-      {/* Help text */}
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-ink text-white px-xl py-sm rounded-full shadow-2xl z-[10000] flex items-center gap-md">
-        <span className="font-semibold text-sm">Playground Mode</span>
-        <span className="text-sm opacity-80 border-l border-white/20 pl-md">Click anywhere outside the widget to close</span>
+    <div
+      className="fixed inset-0 z-[1000] bg-black/30 backdrop-blur-[1px]"
+      onClick={onClose}
+    >
+      <div
+        ref={hostRef}
+        className="fixed bottom-0 right-0 z-[1001]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {loading ? (
+          <div className="mb-6 mr-6 flex items-center gap-2 rounded-full bg-canvas px-4 py-2.5 text-xs font-medium text-ink shadow-xl border border-hairline">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+            <span>Loading widget…</span>
+          </div>
+        ) : error ? (
+          <div className="mb-6 mr-6 flex items-center gap-3 rounded-xl bg-canvas px-4 py-3 text-xs text-error-deep shadow-xl border border-error">
+            <span>{error}</span>
+            <button onClick={onClose} className="text-mute hover:text-ink cursor-pointer" aria-label="Close">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : apiKey ? (
+          <smart-agent-widget key={apiKey} data-tenant={apiKey} data-api="" data-open="true" />
+        ) : null}
       </div>
-
-      {error ? (
-        <div className="fixed bottom-lg right-lg bg-error text-white p-lg rounded-lg shadow-xl z-[10000]">
-          {error}
-        </div>
-      ) : apiKey ? (
-        <div ref={widgetContainerRef}>
-          {/* @ts-ignore */}
-               <smart-agent-widget 
-            data-tenant={apiKey}
-            data-api=""
-          />
-        </div>
-      ) : null}
-    </>
+    </div>
   );
 }

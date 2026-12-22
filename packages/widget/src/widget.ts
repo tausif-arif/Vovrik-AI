@@ -1795,6 +1795,16 @@ class SmartAgentWidget extends HTMLElement {
             const reader = res.body.getReader();
             const decoder = new TextDecoder('utf-8');
             let sseBuffer = '';
+            let streamText = '';
+            let streamEl = null;
+            let blocksReceived = false;
+
+            const removeStreamEl = () => {
+                if (streamEl && streamEl.parentNode) {
+                    streamEl.remove();
+                }
+                streamEl = null;
+            };
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -1806,10 +1816,14 @@ class SmartAgentWidget extends HTMLElement {
 
                 for (const rawLine of lines) {
                     const line = rawLine.trimEnd();
-                    if (line.startsWith('event: ')) {
-                        this.currentEvent = line.substring(7).trim();
-                    } else if (line.startsWith('data: ')) {
-                        const dataStr = line.substring(6).trim();
+                    if (!line) {
+                        this.currentEvent = '';
+                        continue;
+                    }
+                    if (line.startsWith('event:')) {
+                        this.currentEvent = line.substring(6).trim();
+                    } else if (line.startsWith('data:')) {
+                        const dataStr = line.substring(5).trim();
                         if (!dataStr) continue;
 
                         try {
@@ -1817,11 +1831,30 @@ class SmartAgentWidget extends HTMLElement {
 
                             if (this.currentEvent === 'status') {
                                 this.chatStatusEl.textContent = data.text || data.node || '';
+                            } else if (this.currentEvent === 'delta' && typeof data.text === 'string' && !blocksReceived) {
+                                this.hideTyping();
+                                streamText += data.text;
+                                if (!streamEl) {
+                                    streamEl = this.addMessage({ role: 'assistant', content: streamText });
+                                } else {
+                                    const target = streamEl.querySelector('div:last-child') || streamEl;
+                                    target.innerHTML = this.formatMessageHtml(streamText);
+                                    this.scrollToBottom();
+                                }
                             } else if (this.currentEvent === 'blocks') {
+                                blocksReceived = true;
+                                removeStreamEl();
+                                this.hideTyping();
                                 this.chatStatusEl.textContent = '';
                                 this.addRichBlocks(data.blocks || []);
+                            } else if (this.currentEvent === 'error') {
+                                removeStreamEl();
+                                this.hideTyping();
+                                this.chatStatusEl.textContent = '';
+                                this.addMessage({ role: 'assistant', content: data.message || 'Something went wrong. Please try again.' });
                             } else if (this.currentEvent === 'done') {
                                 this.lastTraceId = data.trace_id || null;
+                                this.hideTyping();
                                 this.chatStatusEl.textContent = '';
                             }
                         } catch (e) { }

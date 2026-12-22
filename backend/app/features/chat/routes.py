@@ -132,7 +132,9 @@ async def stream_turn(
         stream_generator,
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-store",
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "Content-Encoding": "none",
             "X-Accel-Buffering": "no",
         },
     )
@@ -214,5 +216,10 @@ async def playground_stream(
     return StreamingResponse(
         stream_generator,
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "Content-Encoding": "none",
+            "X-Accel-Buffering": "no",
+        },
     )

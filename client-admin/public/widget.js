@@ -14,8 +14,16 @@ class SmartAgentWidget extends HTMLElement {
     }
 
     async connectedCallback() {
+        this.tenantKey = this.getAttribute('data-tenant') || this.tenantKey;
+        this.apiBase = this.getAttribute('data-api') ?? this.apiBase;
+        this.isEmbed = this.getAttribute('data-embed') === 'true';
+        this.isOpen = this.isEmbed || this.getAttribute('data-open') === 'true';
         this.render();
         this.setupEventListeners();
+        if (this.isOpen) {
+            this.panelEl.classList.add('open');
+            this.launcherEl.classList.add('is-open');
+        }
         await this.initSession();
     }
 
@@ -33,6 +41,9 @@ class SmartAgentWidget extends HTMLElement {
                 const data = await res.json();
                 this.sessionToken = data.session_token;
                 this.config = data.widget;
+                if (this.config?.branding?.primary_color) {
+                    this._applyBrandTheme(this.config.branding.primary_color);
+                }
 
                 await this.fetchHomeBlocks();
 
@@ -55,10 +66,17 @@ class SmartAgentWidget extends HTMLElement {
             } else {
                 const errorText = await res.text();
                 console.error("Failed to initialize session. Status:", res.status, "Response:", errorText);
+                this.showHomeError("Unable to start widget session. Verify this domain is allowed in Settings.");
             }
         } catch (e) {
             console.error("Widget session error:", e);
+            this.showHomeError("Unable to reach assistant service. Please try again.");
         }
+    }
+
+    showHomeError(message) {
+        if (!this.homeBlocksEl) return;
+        this.homeBlocksEl.innerHTML = `<div class="block" style="padding:20px;text-align:center;color:var(--text-mute);font-size:13px;">${this.escapeHtml(message)}</div>`;
     }
 
     async fetchHomeBlocks() {
@@ -95,16 +113,17 @@ class SmartAgentWidget extends HTMLElement {
         this.shadowRoot.innerHTML = `
             <style>
                 :host {
-                    --primary: ${this.config?.branding?.primary_color || '#09090B'};
-                    --bg-app: linear-gradient(145deg, rgba(255, 255, 255, 0.8), rgba(240, 242, 245, 0.8));
-                    --surface: #FFFFFF;
-                    --surface-hover: #ECEDF0;
-                    --text-main: #111218;
-                    --text-mute: #6B7280;
-                    --border-light: rgba(0,0,0,0.06);
-                    --border-dark: rgba(0,0,0,0.1);
-                    --chip-bg: #EEF0FF;
-                    --chip-color: #4A3F9E;
+                    --primary: ${this.config?.branding?.primary_color || '#2563EB'};
+                    --primary-glow: ${this.config?.branding?.primary_color || '#3B82F6'};
+                    --bg-app: linear-gradient(155deg, #FFFFFF 0%, #F4F7FF 52%, #E8F0FE 100%);
+                    --surface: rgba(255, 255, 255, 0.88);
+                    --surface-hover: #EAF0FB;
+                    --text-main: #0F172A;
+                    --text-mute: #64748B;
+                    --border-light: rgba(37, 99, 235, 0.08);
+                    --border-dark: rgba(15, 23, 42, 0.1);
+                    --chip-bg: #EEF2FF;
+                    --chip-color: #1D4ED8;
                     --wa-bg: #25D366;
                     --wa-hover: #1EAF55;
                     --phone-bg: #4F7EFF;
@@ -141,13 +160,11 @@ class SmartAgentWidget extends HTMLElement {
 
                 /* Container & Launcher */
                 .widget-container {
-                    position: ${this.getAttribute('data-inline') === 'true' ? 'absolute' : 'fixed'};
-                    bottom: 24px;
-                    right: 24px;
-                    z-index: ${this.getAttribute('data-inline') === 'true' ? '50' : '999999'};
+                    position: ${this.isEmbed ? 'relative' : (this.getAttribute('data-inline') === 'true' ? 'absolute' : 'fixed')};
+                    ${this.isEmbed ? 'inset: auto; width: 100%; height: 100%; justify-content: center; align-items: center;' : 'bottom: 24px; right: 24px; align-items: flex-end;'}
+                    z-index: ${this.isEmbed ? '1' : (this.getAttribute('data-inline') === 'true' ? '50' : '999999')};
                     display: flex;
                     flex-direction: column;
-                    align-items: flex-end;
                 }
 
                 .launcher {
@@ -156,7 +173,7 @@ class SmartAgentWidget extends HTMLElement {
                     border-radius: var(--radius-full);
                     background: var(--primary);
                     color: var(--surface);
-                    display: flex;
+                    display: ${this.isEmbed ? 'none' : 'flex'};
                     align-items: center;
                     justify-content: center;
                     cursor: pointer;
@@ -191,15 +208,16 @@ class SmartAgentWidget extends HTMLElement {
                 /* Main Panel */
                 .panel {
                     display: none;
-                    width: 420px;
-                    height: 700px;
+                    width: ${this.isEmbed ? '100%' : '420px'};
+                    max-width: ${this.isEmbed ? '440px' : '420px'};
+                    height: ${this.isEmbed ? 'min(680px, calc(100vh - 64px))' : '700px'};
                     max-height: calc(100vh - 100px);
                     background: var(--bg-app);
                     backdrop-filter: blur(24px) saturate(160%);
                     -webkit-backdrop-filter: blur(24px) saturate(160%);
                     border-radius: var(--radius-xl);
                     box-shadow: 0 0 0 1px rgba(255,255,255,0.4) inset, var(--shadow-float);
-                    margin-bottom: 20px;
+                    margin-bottom: ${this.isEmbed ? '0' : '20px'};
                     flex-direction: column;
                     overflow: hidden;
                     color: var(--text-main);
@@ -213,11 +231,11 @@ class SmartAgentWidget extends HTMLElement {
                     position: absolute;
                     top: -50px;
                     left: -50px;
-                    width: 200px;
-                    height: 200px;
-                    background: var(--primary);
-                    opacity: 0.12;
-                    filter: blur(40px);
+                    width: 220px;
+                    height: 220px;
+                    background: var(--primary-glow, var(--primary));
+                    opacity: 0.16;
+                    filter: blur(44px);
                     z-index: 0;
                     border-radius: 50%;
                     pointer-events: none;
@@ -225,13 +243,13 @@ class SmartAgentWidget extends HTMLElement {
                 .panel::after {
                     content: '';
                     position: absolute;
-                    bottom: 100px;
+                    bottom: 80px;
                     right: -50px;
-                    width: 180px;
-                    height: 180px;
-                    background: #4F7EFF;
-                    opacity: 0.08;
-                    filter: blur(40px);
+                    width: 200px;
+                    height: 200px;
+                    background: #60A5FA;
+                    opacity: 0.14;
+                    filter: blur(44px);
                     z-index: 0;
                     border-radius: 50%;
                     pointer-events: none;
@@ -248,9 +266,9 @@ class SmartAgentWidget extends HTMLElement {
 
                 /* Header */
                 .header {
-                    background: rgba(255, 255, 255, 0.4);
-                    backdrop-filter: blur(12px);
-                    -webkit-backdrop-filter: blur(12px);
+                    background: rgba(248, 250, 255, 0.72);
+                    backdrop-filter: blur(14px);
+                    -webkit-backdrop-filter: blur(14px);
                     padding: 24px 24px 16px;
                     display: flex;
                     flex-direction: column;
@@ -334,7 +352,7 @@ class SmartAgentWidget extends HTMLElement {
                 /* Segmented Control (Tabs) */
                 .tab-bar {
                     display: flex;
-                    background: rgba(255, 255, 255, 0.65);
+                    background: rgba(244, 247, 255, 0.85);
                     backdrop-filter: blur(16px);
                     -webkit-backdrop-filter: blur(16px);
                     padding: 10px 24px max(10px, env(safe-area-inset-bottom));
@@ -1185,6 +1203,10 @@ class SmartAgentWidget extends HTMLElement {
         });
 
         this.shadowRoot.querySelector('.close-btn').addEventListener('click', () => {
+            if (this.isEmbed) {
+                this.dispatchEvent(new CustomEvent('smart-agent-close', { bubbles: true, composed: true }));
+                return;
+            }
             this.isOpen = false;
             this.panelEl.classList.remove('open');
             this.launcherEl.classList.remove('is-open');
@@ -1264,12 +1286,36 @@ class SmartAgentWidget extends HTMLElement {
         }
     }
 
+    _applyBrandTheme(rawColor) {
+        if (!rawColor || typeof rawColor !== 'string') return;
+        const hex = rawColor.trim();
+        const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
+        if (!m) return;
+        const val = m[1];
+        const r = parseInt(val.slice(0, 2), 16);
+        const g = parseInt(val.slice(2, 4), 16);
+        const b = parseInt(val.slice(4, 6), 16);
+        this.style.setProperty('--primary', hex);
+        this.style.setProperty('--primary-glow', hex);
+
+        // Near-neutral dark defaults keep the crisp white-bluish glass gradient
+        const spread = Math.max(r, g, b) - Math.min(r, g, b);
+        if (spread >= 18) {
+            this.style.setProperty(
+                '--bg-app',
+                `linear-gradient(155deg, #FAFCFF 0%, rgba(${r}, ${g}, ${b}, 0.06) 54%, rgba(${r}, ${g}, ${b}, 0.13) 100%), linear-gradient(155deg, #FFFFFF 0%, #F2F6FF 100%)`
+            );
+        } else {
+            this.style.setProperty(
+                '--bg-app',
+                'linear-gradient(155deg, #FFFFFF 0%, #F4F7FF 52%, #E8F0FE 100%)'
+            );
+        }
+    }
+
     renderHomeBlocks() {
-        if (this.config && this.config.branding) {
-            const brand = this.config.branding;
-            if (brand.primary_color) {
-                this.style.setProperty('--primary', brand.primary_color);
-            }
+        if (this.config && this.config.branding && this.config.branding.primary_color) {
+            this._applyBrandTheme(this.config.branding.primary_color);
         }
 
         if (this.config && this.config.branding && this.config.branding.persona_name) {
@@ -1794,6 +1840,17 @@ class SmartAgentWidget extends HTMLElement {
             const reader = res.body.getReader();
             const decoder = new TextDecoder('utf-8');
             let sseBuffer = '';
+            let streamText = '';
+            let streamEl = null;
+            let blocksReceived = false;
+
+            const removeStreamEl = () => {
+                if (streamEl) {
+                    const wrapper = streamEl.closest('.message-wrapper') || streamEl;
+                    wrapper.remove();
+                    streamEl = null;
+                }
+            };
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -1805,10 +1862,14 @@ class SmartAgentWidget extends HTMLElement {
 
                 for (const rawLine of lines) {
                     const line = rawLine.trimEnd();
-                    if (line.startsWith('event: ')) {
-                        this.currentEvent = line.substring(7).trim();
-                    } else if (line.startsWith('data: ')) {
-                        const dataStr = line.substring(6).trim();
+                    if (!line) {
+                        this.currentEvent = '';
+                        continue;
+                    }
+                    if (line.startsWith('event:')) {
+                        this.currentEvent = line.substring(6).trim();
+                    } else if (line.startsWith('data:')) {
+                        const dataStr = line.substring(5).trim();
                         if (!dataStr) continue;
 
                         try {
@@ -1816,10 +1877,27 @@ class SmartAgentWidget extends HTMLElement {
 
                             if (this.currentEvent === 'status') {
                                 this.chatStatusEl.textContent = data.text || data.node || '';
+                            } else if (this.currentEvent === 'delta' && typeof data.text === 'string' && !blocksReceived) {
+                                this.hideTyping();
+                                streamText += data.text;
+                                if (!streamEl) {
+                                    streamEl = this.addMessage({ role: 'assistant', content: streamText });
+                                } else {
+                                    const textTarget = streamEl.querySelector('.message-text') || streamEl;
+                                    textTarget.innerHTML = this.formatMessageHtml(streamText);
+                                    this.scrollToBottom();
+                                }
                             } else if (this.currentEvent === 'blocks') {
+                                blocksReceived = true;
+                                removeStreamEl();
                                 this.hideTyping();
                                 this.chatStatusEl.textContent = '';
                                 this.addRichBlocks(data.blocks || []);
+                            } else if (this.currentEvent === 'error') {
+                                removeStreamEl();
+                                this.hideTyping();
+                                this.chatStatusEl.textContent = '';
+                                this.addMessage({ role: 'assistant', content: data.message || 'Something went wrong. Please try again.' });
                             } else if (this.currentEvent === 'done') {
                                 this.lastTraceId = data.trace_id || null;
                                 this.hideTyping();

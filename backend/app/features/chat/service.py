@@ -18,6 +18,7 @@ Coordinates:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 import uuid
@@ -389,13 +390,25 @@ class ChatService:
 
         yield StreamEvent(event="status", data={"text": "Thinking..."}).to_sse()
 
+        node_labels = {
+            "understand": "Understanding your question...",
+            "retrieve": "Searching knowledge & catalog...",
+            "evaluate": "Checking relevant details...",
+            "respond": "Preparing response...",
+        }
         final_state = dict(initial_state)
         try:
             async for event in graph.astream(initial_state, config=graph_config):
                 for node_name, state_update in event.items():
                     if state_update:
                         final_state.update(state_update)
-                    yield StreamEvent(event="status", data={"node": node_name}).to_sse()
+                    yield StreamEvent(
+                        event="status",
+                        data={
+                            "node": node_name,
+                            "text": node_labels.get(node_name, "Thinking..."),
+                        },
+                    ).to_sse()
         except Exception as exc:
             logger.error("graph_stream_failed", exc_info=True)
             elapsed_ms = int((time.perf_counter() - started) * 1000)
@@ -438,12 +451,27 @@ class ChatService:
         # Hydrate item blocks (products/services/offerings) with fresh database rows
         blocks = await self._hydrate_blocks(blocks, tenant_id)
 
+        # Stream prose progressively via delta events before committing structured blocks
+        prose_parts = [
+            str(b.get("content") or "")
+            for b in blocks
+            if b.get("type") in ("text", "summary_confirm") and b.get("content")
+        ]
+        prose_stream_text = "\n\n".join(prose_parts).strip()
+        first_token_ms = int((time.perf_counter() - started) * 1000)
+        if prose_stream_text:
+            tokens = prose_stream_text.split(" ")
+            step = 3
+            for i in range(0, len(tokens), step):
+                chunk = " ".join(tokens[i : i + step])
+                if i + step < len(tokens):
+                    chunk += " "
+                yield StreamEvent(event="delta", data={"text": chunk}).to_sse()
+                await asyncio.sleep(0.01)
+
         yield StreamEvent(event="blocks", data={"blocks": blocks}).to_sse()
 
         text_content = self._blocks_to_text(blocks)
-        first_token_ms = int((time.perf_counter() - started) * 1000)
-        if text_content:
-            yield StreamEvent(event="delta", data={"text": text_content}).to_sse()
 
         total_ms = int((time.perf_counter() - started) * 1000)
         trace_meta = final_state.get("trace_meta") or {}

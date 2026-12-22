@@ -88,7 +88,7 @@ export function TranscriptView({
                 ) : (
                   <>
                     <Bot className="h-3 w-3 text-primary" />
-                    <span className="font-semibold text-ink">Aqvyn Assistant</span>
+                    <span className="font-semibold text-ink">Vovrik Assistant</span>
                   </>
                 )}
                 <span>•</span>

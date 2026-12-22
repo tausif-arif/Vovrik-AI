@@ -231,7 +231,9 @@ class MessageResponse(BaseModel):
 def build_widget_config(tenant: Tenant) -> WidgetConfig:
     """Extract and validate widget presentation config from tenant JSONB settings."""
     settings = tenant.settings or {}
-    branding = settings.get("branding") or {}
+    branding = dict(settings.get("branding") or {})
+    if not branding.get("primary_color") and settings.get("brand_color"):
+        branding["primary_color"] = settings.get("brand_color")
     raw_chips = settings.get("chips") or []
 
     chips = [
