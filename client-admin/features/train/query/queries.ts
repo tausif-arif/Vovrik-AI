@@ -7,6 +7,9 @@ import { trainKeys } from "./keys";
 export interface KnowledgeDoc {
   id: string;
   title: string;
+  source_type?: string;
+  source_ref?: string | null;
+  raw_text?: string | null;
   status: string;
   chunks: number;
   indexed: number;
@@ -22,7 +25,10 @@ export interface CatalogItem {
   price_max?: number | null;
   price_state?: string;
   currency?: string | null;
+  contact?: Record<string, any>;
   location?: Record<string, any>;
+  media?: Array<{ url?: string; type?: string }>;
+  attributes?: Record<string, any>;
   tags?: string[];
 }
 

@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
@@ -114,6 +114,17 @@ class KnowledgeRepository:
     async def delete_document(self, document: KnowledgeDocument) -> None:
         """Delete a document and cascade deletion to its chunks."""
         await self.session.delete(document)
+        await self.session.flush()
+
+    async def delete_document_chunks(
+        self, tenant_id: uuid.UUID, document_id: uuid.UUID
+    ) -> None:
+        """Remove all existing chunks for a document before re-chunking."""
+        stmt = delete(KnowledgeChunk).where(
+            KnowledgeChunk.tenant_id == tenant_id,
+            KnowledgeChunk.document_id == document_id,
+        )
+        await self.session.execute(stmt)
         await self.session.flush()
 
     async def count_documents(self, tenant_id: uuid.UUID) -> int:

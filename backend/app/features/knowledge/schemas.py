@@ -23,6 +23,15 @@ class DocumentCreateRequest(BaseModel):
     source_ref: str | None = Field(default=None, max_length=2048, description="Origin URL or filename")
 
 
+class DocumentUpdateRequest(BaseModel):
+    """Payload to update an existing knowledge document's title or text."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    title: str | None = Field(default=None, min_length=1, max_length=512)
+    text: str = Field(min_length=10, max_length=500_000)
+
+
 class DocumentResponse(BaseModel):
     """View of a knowledge document including aggregated chunk statistics."""
 
@@ -31,6 +40,8 @@ class DocumentResponse(BaseModel):
     id: str
     title: str
     source_type: str
+    source_ref: str | None = None
+    raw_text: str | None = None
     status: str
     checksum: str | None = None
     chunks: int = 0

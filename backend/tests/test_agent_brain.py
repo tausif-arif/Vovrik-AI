@@ -645,3 +645,123 @@ def test_clean_user_display_text_strips_dynamic_offering_markers():
         "[Inquired Marathon Event:\n- Name: Golden Pagoda Marathon 2027]"
     )
     assert svc._clean_user_display_text(raw) == "Tell me more about Golden Pagoda Marathon 2027"
+
+
+@pytest.mark.asyncio
+async def test_crawl_and_extract_detects_css_brand_color_and_offering_url(monkeypatch):
+    from app.features.knowledge.service import KnowledgeService
+
+    html = (
+        "<html><head><style>:root { --primary: #0f766e; }</style></head>"
+        "<body><h1>iFixImg</h1><a href='/remove-background'>Remove Background</a></body></html>"
+    )
+
+    class _FakeResp:
+        def __init__(self, text: str, status_code: int = 200):
+            self.text = text
+            self.status_code = status_code
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError("http error")
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, target_url: str, **kwargs):
+            if "sitemap" in target_url:
+                return _FakeResp("", status_code=404)
+            return _FakeResp(html, status_code=200)
+
+    monkeypatch.setattr("app.features.knowledge.service.httpx.AsyncClient", _FakeClient)
+
+    llm = MagicMock()
+    llm_res = MagicMock()
+    llm_res.json = MagicMock(
+        return_value={
+            "business_name": "iFixImg",
+            "offerings": [
+                {
+                    "name": "Remove Background",
+                    "type": "tool",
+                    "description": "Cut foreground objects",
+                    "url": "https://ifiximg.com/remove-background",
+                    "price_state": "unknown",
+                }
+            ],
+            "knowledge": "Free browser-based image tools.",
+        }
+    )
+    llm.complete = AsyncMock(return_value=llm_res)
+
+    svc = KnowledgeService(session=AsyncMock())
+    result = await svc.crawl_and_extract("https://ifiximg.com", llm=llm)
+    assert result["brand_color"] == "#0f766e"
+    assert result["offerings"][0]["url"] == "https://ifiximg.com/remove-background"
+    assert result["offerings"][0]["price_state"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_knowledge_update_document_rechunks_and_reindexes():
+    import uuid
+    from datetime import datetime, timezone
+    from app.features.knowledge.service import KnowledgeService
+
+    tenant_id = uuid.uuid4()
+    doc_id = uuid.uuid4()
+
+    doc = MagicMock()
+    doc.id = doc_id
+    doc.title = "Old Title"
+    doc.source_type = "url"
+    doc.source_ref = "https://ifiximg.com"
+    doc.raw_text = "Old text body that is long enough."
+    doc.status = "ready"
+    doc.checksum = "old"
+    doc.created_at = datetime.now(timezone.utc)
+
+    created_chunk = MagicMock()
+    created_chunk.id = uuid.uuid4()
+    created_chunk.ordinal = 0
+    created_chunk.content = "Updated tool documentation for background removal."
+    created_chunk.embedding_state = "indexed"
+
+    svc = KnowledgeService(session=AsyncMock())
+    svc.repo = MagicMock()
+    svc.repo.get_document = AsyncMock(return_value=doc)
+    svc.repo.delete_document_chunks = AsyncMock()
+    svc.repo.create_chunks = AsyncMock(return_value=[created_chunk])
+    svc.repo.mark_chunks_indexed = AsyncMock()
+    svc.repo.get_document_chunks = AsyncMock(return_value=[created_chunk])
+
+    vectors = MagicMock()
+    vectors.delete_document = AsyncMock()
+    vectors.upsert = AsyncMock()
+
+    embeddings = MagicMock()
+    emb_item = MagicMock()
+    emb_item.vector = [0.1, 0.2]
+    embeddings.embed = AsyncMock(return_value=[emb_item])
+
+    out = await svc.update_document(
+        tenant_id,
+        doc_id,
+        title="Updated Docs",
+        text="Updated tool documentation for background removal.",
+        embeddings=embeddings,
+        vectors=vectors,
+    )
+
+    assert out.title == "Updated Docs"
+    assert out.raw_text == "Updated tool documentation for background removal."
+    svc.repo.delete_document_chunks.assert_awaited_once_with(tenant_id, doc_id)
+    vectors.delete_document.assert_awaited_once_with(str(tenant_id), str(doc_id))
+    vectors.upsert.assert_awaited_once()
+

@@ -18,6 +18,7 @@ from app.features.knowledge.schemas import (
     CrawlRequest,
     DocumentCreateRequest,
     DocumentResponse,
+    DocumentUpdateRequest,
     IngestResultResponse,
 )
 from app.features.knowledge.service import KnowledgeService
@@ -127,6 +128,31 @@ async def get_document(
     """Fetch details of a single knowledge document."""
     service = KnowledgeService(session)
     return await service.get_document(tenant_id=claims.tenant_id, document_id=document_id)
+
+
+@router.put("/v1/admin/knowledge/{document_id}", response_model=DocumentResponse)
+@router.patch("/v1/admin/knowledge/{document_id}", response_model=DocumentResponse)
+@router.put("/admin/knowledge/{document_id}", response_model=DocumentResponse)
+@router.patch("/admin/knowledge/{document_id}", response_model=DocumentResponse)
+async def update_document(
+    document_id: uuid.UUID,
+    payload: DocumentUpdateRequest,
+    request: Request,
+    session: admin_session,
+    claims: claims_dep,
+) -> DocumentResponse:
+    """Update knowledge document title/text, regenerate chunks, and refresh vector embeddings."""
+    service = KnowledgeService(session)
+    updated = await service.update_document(
+        tenant_id=claims.tenant_id,
+        document_id=document_id,
+        title=payload.title,
+        text=payload.text,
+        embeddings=getattr(request.app.state, "embeddings", None),
+        vectors=getattr(request.app.state, "vectors", None),
+    )
+    await session.commit()
+    return updated
 
 
 @router.delete("/v1/admin/knowledge/{document_id}", status_code=204)

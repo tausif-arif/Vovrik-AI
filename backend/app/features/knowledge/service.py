@@ -140,6 +140,8 @@ class KnowledgeService:
                 id=str(doc.id),
                 title=doc.title,
                 source_type=doc.source_type,
+                source_ref=doc.source_ref,
+                raw_text=doc.raw_text,
                 status=doc.status,
                 checksum=doc.checksum,
                 chunks=total_chunks,
@@ -157,13 +159,17 @@ class KnowledgeService:
         if doc is None:
             raise NotFound("knowledge_document", str(document_id))
 
-        total_chunks = await self.repo.count_chunks(tenant_id)
-        indexed_chunks = await self.repo.count_chunks(tenant_id, embedding_state="indexed")
+        chunks = await self.repo.get_document_chunks(tenant_id, document_id)
+        total_chunks = len(chunks)
+        indexed_chunks = sum(1 for c in chunks if c.embedding_state == "indexed")
+        full_text = doc.raw_text or "\n\n".join(c.content for c in chunks)
 
         return DocumentResponse(
             id=str(doc.id),
             title=doc.title,
             source_type=doc.source_type,
+            source_ref=doc.source_ref,
+            raw_text=full_text,
             status=doc.status,
             checksum=doc.checksum,
             chunks=total_chunks,
@@ -317,6 +323,69 @@ class KnowledgeService:
             vectors=vectors,
         )
 
+    async def update_document(
+        self,
+        tenant_id: uuid.UUID,
+        document_id: uuid.UUID,
+        *,
+        title: str | None = None,
+        text: str,
+        embeddings: Any | None = None,
+        vectors: Any | None = None,
+    ) -> DocumentResponse:
+        """Update document text/title, re-chunk, and re-index vectors."""
+        document = await self.repo.get_document(tenant_id, document_id)
+        if document is None:
+            raise NotFound("knowledge_document", str(document_id))
+
+        clean_text = text.strip()
+        if len(clean_text) < 10:
+            raise ValidationFailed("Document text must contain at least 10 characters.")
+
+        if title is not None and title.strip():
+            document.title = title.strip()[:512]
+        document.raw_text = clean_text
+        document.checksum = calculate_checksum(clean_text)
+
+        if vectors is not None:
+            try:
+                await vectors.delete_document(str(tenant_id), str(document_id))
+            except Exception:
+                pass
+
+        await self.repo.delete_document_chunks(tenant_id, document_id)
+        raw_chunks = chunk_text(clean_text)
+        chunks_data = [(c.ordinal, c.content) for c in raw_chunks]
+        created_chunks = await self.repo.create_chunks(tenant_id, document.id, chunks_data)
+
+        if embeddings is not None and vectors is not None and created_chunks:
+            try:
+                embedded = await embeddings.embed(
+                    [chunk.content for chunk in created_chunks], input_type="passage"
+                )
+                vector_tuples = [
+                    (
+                        str(chunk.id),
+                        item.vector,
+                        {
+                            "chunk_id": str(chunk.id),
+                            "document_id": str(document.id),
+                            "tenant_id": str(tenant_id),
+                            "ordinal": str(chunk.ordinal),
+                        },
+                    )
+                    for chunk, item in zip(created_chunks, embedded, strict=True)
+                ]
+                await vectors.upsert(str(tenant_id), vector_tuples)
+                await self.repo.mark_chunks_indexed(
+                    [chunk.id for chunk in created_chunks], embedding_version=1
+                )
+            except Exception:
+                pass
+
+        await self.session.flush()
+        return await self.get_document(tenant_id, document_id)
+
     async def delete_document(
         self,
         tenant_id: uuid.UUID,
@@ -344,7 +413,29 @@ class KnowledgeService:
         self, url: str, tier: str = "fast", llm: LLMRouter | None = None
     ) -> dict[str, Any]:
         """Crawl a website and use LLM to extract business info and knowledge."""
-        async def fetch_and_clean(client: httpx.AsyncClient, target_url: str) -> tuple[str, list[str]]:
+        def _extract_colors_from_markup(markup: str) -> list[str]:
+            found: list[str] = []
+            meta_theme = re.search(
+                r'<meta[^>]+name=[\'"](?:theme-color|msapplication-TileColor)[\'"][^>]+content=[\'"](#[0-9a-fA-F]{6})[\'"]',
+                markup,
+                flags=re.IGNORECASE,
+            )
+            if meta_theme:
+                found.append(meta_theme.group(1).lower())
+            css_vars = re.findall(
+                r'--(?:primary|brand|accent|theme)(?:-[a-z0-9-]+)?\s*:\s*(#[0-9a-fA-F]{6})\b',
+                markup,
+                flags=re.IGNORECASE,
+            )
+            for c in css_vars:
+                hc = c.lower()
+                if hc not in found:
+                    found.append(hc)
+            return found
+
+        async def fetch_and_clean(
+            client: httpx.AsyncClient, target_url: str, *, inspect_css: bool = False
+        ) -> tuple[str, list[str], list[str]]:
             try:
                 resp = await client.get(target_url, follow_redirects=True)
                 resp.raise_for_status()
@@ -370,6 +461,21 @@ class KnowledgeService:
                         return label
                     return f"{label} ({abs_href})"
 
+                page_colors = _extract_colors_from_markup(html)
+                if inspect_css and not page_colors:
+                    css_match = re.search(
+                        r'<link[^>]+rel=[\'"]stylesheet[\'"][^>]+href=[\'"]([^\'"]+)[\'"]',
+                        html,
+                        flags=re.IGNORECASE,
+                    )
+                    if css_match:
+                        try:
+                            css_resp = await client.get(urljoin(target_url, css_match.group(1)), follow_redirects=True)
+                            if css_resp.status_code == 200:
+                                page_colors.extend(_extract_colors_from_markup(css_resp.text[:150_000]))
+                        except Exception:
+                            pass
+
                 text = re.sub(r"<(script|style).*?>.*?</\1>", " ", html, flags=re.DOTALL | re.IGNORECASE)
                 text = re.sub(
                     r'<a[^>]+href=[\'"]([^\'"]+)[\'"][^>]*>(.*?)</a>',
@@ -379,13 +485,19 @@ class KnowledgeService:
                 )
                 text = re.sub(r"<[^>]+>", " ", text)
                 clean_text = re.sub(r"\s+", " ", text).strip()
-                return clean_text, extracted_imgs[:8]
+                return clean_text, extracted_imgs[:8], page_colors
             except Exception:
-                return "", []
+                return "", [], []
 
+        detected_color_candidates: list[str] = []
         page_sections: list[tuple[str, str]] = []
         async with httpx.AsyncClient(timeout=15.0) as client:
-            home_text, all_found_images = await fetch_and_clean(client, url)
+            home_text, all_found_images, home_colors = await fetch_and_clean(
+                client, url, inspect_css=True
+            )
+            for hc in home_colors:
+                if hc not in detected_color_candidates:
+                    detected_color_candidates.append(hc)
             if home_text:
                 page_sections.append(("HOMEPAGE", home_text[:15000]))
 
@@ -474,12 +586,17 @@ class KnowledgeService:
 
             if selected_urls:
                 results = await asyncio.gather(*[fetch_and_clean(client, u) for u in selected_urls])
-                for u, (text, page_imgs) in zip(selected_urls, results):
+                for u, (text, page_imgs, page_colors) in zip(selected_urls, results):
+                    for hc in page_colors:
+                        if hc not in detected_color_candidates:
+                            detected_color_candidates.append(hc)
                     for img in page_imgs:
                         if img not in all_found_images:
                             all_found_images.append(img)
                     if text:
                         page_sections.append((f"PAGE ({u})", text[:8000]))
+
+            detected_theme_color = detected_color_candidates[0] if detected_color_candidates else None
 
             image_context = ""
             if all_found_images:
@@ -502,24 +619,30 @@ class KnowledgeService:
             "- 'business_description': A concise 1-2 sentence description of what the business does and who it serves.\n"
             "- 'business_type': Generically inferred business domain.\n"
             "- 'locations': Array of locations/cities where the business operates.\n"
-            "- 'offerings': Array of objects representing what the business provides with 'name', 'type', 'description', 'image_url', 'location', 'price_state' ('live' if numeric price stated, 'on_request' ONLY for commercial items sold by quote, or 'unknown' for events/portals/info/unpriced items), and 'attributes'.\n"
+            "- 'offerings': Array of objects representing what the business provides with 'name', 'type', 'description', 'url' (direct page URL from the links if present, else null), 'image_url', 'location', 'price_state' ('live' if numeric price stated, 'on_request' ONLY for quote-sold items, or 'unknown' for free tools/events/guides/unpriced items), and 'attributes'.\n"
             "- 'customer_tasks': Array of informational or callback tasks an AI website assistant can help with (do NOT invent external payment or registration forms).\n"
             "- 'required_information': Dictionary mapping each task name to an array of required fields.\n"
             "- 'actions': Array of supported actions.\n"
             "- 'capabilities': Array of dynamic capability cards.\n"
             "- 'potential_issues': Array of detected data gaps or warnings.\n"
+            "- 'brand_color': Primary brand accent color detected from the website as a 7-char hex code like '#2563EB' (or omit if unclear).\n"
             "- 'knowledge': Concise factual summary of key policies, schedules, timings, and FAQs.\n"
             "- 'greeting': A short, mature, professional greeting (under 12 words).\n"
             "- 'chips': Array of 3-5 short phrases for quick action suggestion chips.\n"
             "Respond ONLY with a valid JSON object."
         )
 
+        theme_hint = (
+            f"\nDetected CSS/meta brand color candidates: {', '.join(detected_color_candidates[:5])}"
+            if detected_color_candidates
+            else ""
+        )
         data = await _extract_ontology_with_budget(
             llm,
             system_instruction,
             page_sections,
             tier=tier,
-            extra_footer=image_context,
+            extra_footer=f"{image_context}{theme_hint}",
         )
 
         raw_offerings = data.get("offerings") or []
@@ -530,10 +653,17 @@ class KnowledgeService:
             img_url = item.get("image_url")
             if not (img_url and isinstance(img_url, str) and img_url.startswith("http")):
                 img_url = all_found_images[i] if i < len(all_found_images) else None
+            item_url = item.get("url")
+            clean_item_url = (
+                item_url.strip()
+                if isinstance(item_url, str) and item_url.strip().startswith(("http://", "https://"))
+                else None
+            )
             clean_offerings.append({
                 "name": item.get("name", f"Offering {i+1}"),
                 "type": item.get("type", "Offering"),
                 "description": item.get("description", ""),
+                "url": clean_item_url,
                 "image_url": img_url,
                 "location": item.get("location") if isinstance(item.get("location"), dict) else {},
                 "attributes": item.get("attributes") if isinstance(item.get("attributes"), dict) else {},
@@ -547,10 +677,14 @@ class KnowledgeService:
             else (full_knowledge_text or ai_summary)
         )[:KNOWLEDGE_MAX_CHARS]
 
+        raw_brand_color = str(data.get("brand_color") or detected_theme_color or "").strip()
+        valid_brand_color = raw_brand_color if re.match(r"\A#[0-9a-fA-F]{6}\Z", raw_brand_color) else None
+
         return {
             "business_name": data.get("business_name") or urlparse(url).netloc.split(":")[0],
             "business_description": data.get("business_description") or "Extracted website content.",
             "business_type": data.get("business_type") or "Business",
+            "brand_color": valid_brand_color,
             "locations": data.get("locations") or [],
             "offerings": clean_offerings,
             "customer_tasks": data.get("customer_tasks") or [],

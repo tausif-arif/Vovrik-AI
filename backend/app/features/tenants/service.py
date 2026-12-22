@@ -251,6 +251,7 @@ class TenantService:
                 "name": item_name,
                 "entity_type": item_type,
                 "description": str(item.get("description") or "")[:200],
+                "url": item.get("url") if isinstance(item.get("url"), str) else None,
                 "image_url": item.get("image_url") if isinstance(item.get("image_url"), str) else None,
                 "price_min": price_val,
                 "currency": str(item.get("currency") or "₹"),
@@ -310,12 +311,19 @@ class TenantService:
                 payload.required_information,
             )
 
+        incoming_source = (payload.source_url or payload.website_url or "").strip()
+        resolved_source_url = (
+            incoming_source
+            if incoming_source.startswith(("http://", "https://"))
+            else (existing_settings.get("source_url") or incoming_source or None)
+        )
         merged_settings = {
             **existing_settings,
             "business_name": business_name,
             "persona_name": f"{business_name} Assistant",
             "business_description": business_description,
             "business_type": business_type,
+            "brand_color": brand_color,
             "greeting": greeting,
             "branding": {
                 "primary_color": brand_color,
@@ -328,7 +336,7 @@ class TenantService:
             "actions": valid_actions,
             "contact_actions": valid_actions,
             "home_blocks": home_blocks,
-            "source_url": payload.source_url or payload.website_url,
+            "source_url": resolved_source_url,
         }
         tenant.settings = merged_settings
 
@@ -340,9 +348,14 @@ class TenantService:
             slug = f"{raw_slug or 'item'}-{uuid.uuid4().hex[:6]}"
             entity_type = str(item.get("type") or "offering").strip()
             desc = str(item.get("description") or "").strip()
-            attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+            attrs = dict(item.get("attributes")) if isinstance(item.get("attributes"), dict) else {}
             loc = item.get("location") if isinstance(item.get("location"), dict) else {}
-            contact = item.get("contact") if isinstance(item.get("contact"), dict) else {}
+            contact = dict(item.get("contact")) if isinstance(item.get("contact"), dict) else {}
+            item_url = item.get("url") or contact.get("website") or attrs.get("url")
+            if isinstance(item_url, str) and item_url.strip().startswith(("http://", "https://")):
+                clean_url = item_url.strip()
+                contact["website"] = clean_url
+                attrs["url"] = clean_url
             price_state = item.get("price_state")
             if price_state not in ("live", "on_request", "unknown", "stale"):
                 price_state = "unknown"
