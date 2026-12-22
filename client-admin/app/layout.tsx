@@ -10,9 +10,41 @@ const inter = Inter({
   display: "swap",
 });
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://vovrik.com";
+const DEFAULT_TITLE = "Vovrik AI — Autonomous AI Agent Platform";
+const DEFAULT_DESCRIPTION =
+  "Autonomous multi-tenant AI agent grounded in your website, docs, and catalog to convert visitors into customers.";
+
 export const metadata: Metadata = {
-  title: "Vovrik AI — Autonomous AI Agent Platform",
-  description: "Customer-facing AI agent for high-converting customer engagement.",
+  metadataBase: new URL(SITE_URL),
+  title: DEFAULT_TITLE,
+  description: DEFAULT_DESCRIPTION,
+  icons: {
+    icon: "/icon.svg",
+    apple: "/vovrik-logo.png",
+  },
+  openGraph: {
+    type: "website",
+    siteName: "Vovrik AI",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    url: "/",
+    locale: "en_US",
+    images: [
+      {
+        url: "/opengraph-image",
+        width: 1200,
+        height: 630,
+        alt: DEFAULT_TITLE,
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    images: ["/twitter-image"],
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
