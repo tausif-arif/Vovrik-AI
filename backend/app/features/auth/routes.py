@@ -13,9 +13,13 @@ from app.features.auth.repository import AuthRepository
 from app.features.auth.schemas import (
     ChangePasswordRequest,
     CreateTenantRequest,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     LoginRequest,
     MeResponse,
     RefreshRequest,
+    ResetPasswordRequest,
+    ResetPasswordResponse,
     SessionResponse,
     SignupOtpResponse,
     SignupRequest,
@@ -365,3 +369,46 @@ async def post_change_password(
     await service.change_password(user, payload.current_password, payload.new_password)
     await session.commit()
     return Response(status_code=204)
+
+
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+async def post_forgot_password(
+    request: Request,
+    payload: ForgotPasswordRequest,
+    session: bypass_session_dep,
+    settings: settings_dep,
+) -> ForgotPasswordResponse:
+    """Request a password reset email (enumeration-safe)."""
+    kv: KvStore = get_kv(request)
+    service = AuthService(session)
+    await service.request_password_reset(
+        settings=settings,
+        kv=kv,
+        email=payload.email,
+        frontend_origin=request.headers.get("origin"),
+    )
+    await session.commit()
+    return ForgotPasswordResponse(
+        status="ok",
+        message="If an account exists for that email, we sent password reset instructions.",
+    )
+
+
+@router.post("/reset-password", response_model=ResetPasswordResponse)
+async def post_reset_password(
+    payload: ResetPasswordRequest,
+    session: bypass_session_dep,
+    settings: settings_dep,
+) -> ResetPasswordResponse:
+    """Verify a single-use password reset token and update the password."""
+    service = AuthService(session)
+    await service.reset_password(
+        settings=settings,
+        token=payload.token,
+        new_password=payload.new_password,
+    )
+    await session.commit()
+    return ResetPasswordResponse(
+        status="ok",
+        message="Your password has been updated. Please log in with your new password.",
+    )

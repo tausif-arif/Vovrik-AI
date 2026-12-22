@@ -21,8 +21,20 @@ export const useSession = create<SessionStore>()(
     (set) => ({
       user: null,
       token: null,
-      setSession: (user, token) => set({ user, token }),
-      signOut: () => set({ user: null, token: null }),
+      setSession: (user, token) => {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("sa_access_token", token);
+          window.localStorage.setItem("sa_user", JSON.stringify({ accessToken: token, user }));
+        }
+        set({ user, token });
+      },
+      signOut: () => {
+        if (typeof window !== "undefined") {
+          window.localStorage.removeItem("sa_access_token");
+          window.localStorage.removeItem("sa_user");
+        }
+        set({ user: null, token: null });
+      },
     }),
     {
       name: "session",

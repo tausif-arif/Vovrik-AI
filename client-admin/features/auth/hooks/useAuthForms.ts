@@ -11,7 +11,14 @@
 import { useState } from "react";
 
 import { ApiError } from "../../../shared/api/client";
-import { login, requestSignupOtp, verifySignupOtp, type SignupInput } from "../api/authApi";
+import {
+  forgotPassword,
+  login,
+  requestSignupOtp,
+  resetPassword,
+  verifySignupOtp,
+  type SignupInput,
+} from "../api/authApi";
 import { useSession } from "./useSession";
 
 export const MIN_PASSWORD_LENGTH = 10;
@@ -153,4 +160,57 @@ export function useLoginForm() {
   }
 
   return { submit, submitting, error };
+}
+
+export function useForgotPasswordForm() {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  async function submit(email: string): Promise<boolean> {
+    setError(null);
+    setSuccessMessage(null);
+    setSubmitting(true);
+    try {
+      const res = await forgotPassword(email);
+      setSuccessMessage(res.message);
+      return true;
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "Something went wrong. Please try again.");
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return { submit, submitting, error, successMessage };
+}
+
+export function useResetPasswordForm() {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  async function submit(token: string, newPassword: string): Promise<boolean> {
+    setError(null);
+    setSuccessMessage(null);
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+      return false;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await resetPassword(token, newPassword);
+      setSuccessMessage(res.message);
+      return true;
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "Something went wrong. Please try again.");
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return { submit, submitting, error, successMessage };
 }

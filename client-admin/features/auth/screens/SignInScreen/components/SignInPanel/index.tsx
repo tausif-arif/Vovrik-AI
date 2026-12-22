@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Loader2, Mail, Lock } from "lucide-react";
+import { VovrikLogo } from "../../../../../../shared/components/VovrikLogo";
 
 interface SignInPanelProps {
   email: string;
@@ -30,10 +31,11 @@ export function SignInPanel({
       <div className="w-full max-w-[400px] bg-white rounded-2xl p-8 md:p-9 space-y-6">
         {/* Brand Header */}
         <div className="space-y-4">
-          <div className="inline-block">
+          <div className="inline-flex items-center gap-2.5">
+            <VovrikLogo size={36} />
             <span className="text-4xl md:text-5xl font-black tracking-tight select-none">
-              <span className="text-primary">A</span>
-              <span className="text-ink">qvyn</span>
+              <span className="text-primary">V</span>
+              <span className="text-ink">ovrik</span>
             </span>
           </div>
 
@@ -65,7 +67,15 @@ export function SignInPanel({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-ink">Password</label>
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-ink">Password</label>
+              <Link
+                href="/forgot-password"
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
             <div className="relative">
               <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-mute pointer-events-none" />
               <input

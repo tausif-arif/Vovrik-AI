@@ -99,3 +99,22 @@ export const refreshSession = () =>
   apiFetch<SessionResponse>("/v1/auth/refresh", { method: "POST", anonymous: true });
 
 export const logout = () => apiFetch<void>("/v1/auth/logout", { method: "POST" });
+
+export type StatusMessageResponse = {
+  status: string;
+  message: string;
+};
+
+export const forgotPassword = (email: string) =>
+  apiFetch<StatusMessageResponse>("/v1/auth/forgot-password", {
+    method: "POST",
+    anonymous: true,
+    body: { email },
+  });
+
+export const resetPassword = (token: string, newPassword: string) =>
+  apiFetch<StatusMessageResponse>("/v1/auth/reset-password", {
+    method: "POST",
+    anonymous: true,
+    body: { token, new_password: newPassword },
+  });

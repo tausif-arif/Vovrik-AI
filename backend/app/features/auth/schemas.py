@@ -104,12 +104,39 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=12, max_length=1024)
 
 
+class ForgotPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    email: EmailStr
+
+
+class ForgotPasswordResponse(BaseModel):
+    status: str = "ok"
+    message: str
+
+
+class ResetPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    token: str = Field(min_length=16, max_length=512)
+    new_password: str = Field(min_length=10, max_length=1024)
+
+
+class ResetPasswordResponse(BaseModel):
+    status: str = "ok"
+    message: str
+
+
 __all__ = [
     "ChangePasswordRequest",
     "CreateTenantRequest",
+    "ForgotPasswordRequest",
+    "ForgotPasswordResponse",
     "LoginRequest",
     "MeResponse",
     "RefreshRequest",
+    "ResetPasswordRequest",
+    "ResetPasswordResponse",
     "SessionResponse",
     "SignupOtpResponse",
     "SignupRequest",

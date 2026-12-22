@@ -130,11 +130,13 @@ class Settings(BaseSettings):
     sentry_dsn: str | None = None
 
     # --- transactional email (Resend) --------------------------------------
+    app_base_url: str = "http://localhost:3000"
     resend_key: str | None = None
-    resend_from_email: str = "Aqvyn <onboarding@resend.dev>"
+    resend_from_email: str = "Vovrik AI <onboarding@resend.dev>"
     otp_ttl_seconds: int = 600
     otp_resend_cooldown_seconds: int = 60
     otp_max_verify_attempts: int = 5
+    password_reset_ttl_seconds: int = 900
 
     # --- meta whatsapp -----------------------------------------------------
     meta_app_id: str | None = None

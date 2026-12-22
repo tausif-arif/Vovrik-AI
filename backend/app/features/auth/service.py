@@ -43,7 +43,11 @@ from app.errors import (
 )
 from app.features.auth.models import Membership, User
 from app.features.auth.repository import AuthRepository
-from app.integrations.email import render_signup_otp_email, send_email
+from app.integrations.email import (
+    render_password_reset_email,
+    render_signup_otp_email,
+    send_email,
+)
 from app.integrations.kv import KvStore
 from app.integrations.passwords import hash_password, needs_rehash, verify_password
 from app.models.tenant import RefreshToken, Tenant
@@ -633,6 +637,103 @@ class AuthService:
             raise ValidationFailed("password is too short")
 
         user.password_hash = hash_password(new_password)
+        await self.repo.revoke_all_user_tokens(user.id)
+        await self.session.flush()
+
+    @staticmethod
+    def _hash_reset_token(settings: Settings, raw_token: str) -> str:
+        """HMAC-SHA256 digest (64 hex chars) keyed with JWT secret."""
+        return hmac.new(
+            settings.jwt_secret.encode(),
+            raw_token.strip().encode(),
+            hashlib.sha256,
+        ).hexdigest()
+
+    @staticmethod
+    def _reset_cooldown_key(email: str) -> str:
+        digest = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+        return f"pwdreset:cd:{digest}"
+
+    async def request_password_reset(
+        self,
+        *,
+        settings: Settings,
+        kv: KvStore,
+        email: str,
+        frontend_origin: str | None = None,
+    ) -> None:
+        """Issue a single-use password reset link without leaking account existence."""
+        clean_email = email.strip().lower()
+        user = await self.repo.get_user_by_email(clean_email)
+
+        # Constant-time defense when the email is absent or inactive
+        if user is None or not user.is_active:
+            verify_password("timing-pad", DUMMY_HASH)
+            return
+
+        cd_key = self._reset_cooldown_key(clean_email)
+        if await kv.get(cd_key):
+            # Quietly succeed to prevent email flooding & timing leaks
+            return
+
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = self._hash_reset_token(settings, raw_token)
+        ttl_seconds = max(300, int(settings.password_reset_ttl_seconds))
+        expires_at = datetime.now(UTC) + timedelta(seconds=ttl_seconds)
+
+        await self.repo.invalidate_user_password_resets(user.id)
+        await self.repo.create_password_reset(user.id, token_hash, expires_at)
+        await self.session.flush()
+
+        # Only honour request Origin when it matches an allowed admin origin (prevents Host/Origin poisoning)
+        allowed_origins = {o.rstrip("/") for o in settings.cors_default_origins}
+        clean_origin = (frontend_origin or "").rstrip("/")
+        base_url = clean_origin if clean_origin in allowed_origins else settings.app_base_url.rstrip("/")
+        reset_url = f"{base_url}/reset-password?token={raw_token}"
+
+        subject, html_body, text_body = render_password_reset_email(
+            reset_url=reset_url,
+            recipient_email=clean_email,
+            ttl_minutes=max(1, ttl_seconds // 60),
+        )
+        await send_email(
+            api_key=settings.resend_key,
+            from_email=settings.resend_from_email,
+            to_email=clean_email,
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+        )
+        await kv.set(cd_key, "1", ttl_seconds=max(10, int(settings.otp_resend_cooldown_seconds)))
+
+    async def reset_password(
+        self,
+        *,
+        settings: Settings,
+        token: str,
+        new_password: str,
+    ) -> None:
+        """Consume a valid single-use reset token, update password, and revoke active sessions."""
+        if len(new_password) < settings.password_min_length:
+            raise ValidationFailed(
+                f"password must be at least {settings.password_min_length} characters"
+            )
+
+        clean_token = token.strip()
+        if not clean_token:
+            raise ValidationFailed("Reset link is invalid or has expired.")
+
+        token_hash = self._hash_reset_token(settings, clean_token)
+        req = await self.repo.get_password_reset(token_hash)
+        if req is None or req.used_at is not None or req.expires_at <= datetime.now(UTC):
+            raise ValidationFailed("Reset link is invalid or has expired.")
+
+        user = await self.repo.get_user_by_id(req.user_id)
+        if user is None or not user.is_active:
+            raise ValidationFailed("Reset link is invalid or has expired.")
+
+        await self.repo.mark_password_reset_used(req)
+        await self.repo.update_password(user.id, hash_password(new_password))
         await self.repo.revoke_all_user_tokens(user.id)
         await self.session.flush()
 

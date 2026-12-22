@@ -4,34 +4,33 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useSession } from "../../hooks/useSession";
 
+const UNAUTH_ROUTES = new Set([
+  "/",
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+  "/preview",
+]);
+
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
   const { user, token } = useSession();
   const router = useRouter();
   const pathname = usePathname();
-
-  if (pathname === "/preview") {
-    return <>{children}</>;
-  }
+  const isUnauthRoute = pathname ? UNAUTH_ROUTES.has(pathname) : false;
 
   useEffect(() => {
-    const isUnauthRoute = pathname === "/login" || pathname === "/signup" || pathname === "/" || pathname === "/preview";
-    
     if (!user || !token) {
       if (!isUnauthRoute) {
         router.replace("/login");
       }
-    } else {
-      if (pathname === "/login" || pathname === "/signup") {
-        router.replace("/dashboard/conversations");
-      }
+    } else if (pathname === "/login" || pathname === "/signup") {
+      router.replace("/dashboard/home");
     }
-  }, [user, token, pathname, router]);
+  }, [user, token, pathname, isUnauthRoute, router]);
 
-  const isUnauthRoute = pathname === "/login" || pathname === "/signup" || pathname === "/" || pathname === "/preview";
-  if (!user || !token) {
-    if (!isUnauthRoute) {
-      return null;
-    }
+  if ((!user || !token) && !isUnauthRoute) {
+    return null;
   }
 
   return <>{children}</>;

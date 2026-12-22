@@ -305,3 +305,19 @@ class AuthRepository:
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def invalidate_user_password_resets(self, user_id: uuid.UUID) -> None:
+        """Invalidate any prior unused password reset tokens for this user."""
+        stmt = (
+            update(PasswordResetRequest)
+            .where(
+                PasswordResetRequest.user_id == user_id,
+                PasswordResetRequest.used_at.is_(None),
+            )
+            .values(used_at=datetime.now(UTC))
+        )
+        await self.session.execute(stmt)
+
+    async def mark_password_reset_used(self, req: PasswordResetRequest) -> None:
+        """Mark a single password reset token as consumed."""
+        req.used_at = datetime.now(UTC)

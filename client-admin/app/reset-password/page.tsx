@@ -1,0 +1,9 @@
+import type { Metadata } from "next";
+
+import { ResetPasswordScreen } from "../../features/auth/screens/ResetPasswordScreen";
+
+export const metadata: Metadata = { title: "Reset password — Vovrik AI" };
+
+export default function Page() {
+  return <ResetPasswordScreen />;
+}

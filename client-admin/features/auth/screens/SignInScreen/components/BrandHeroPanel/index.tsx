@@ -16,7 +16,7 @@ export function BrandHeroPanel() {
         </h2>
 
         <p className="text-base text-white/70 font-normal leading-relaxed pt-1">
-          Aqvyn grounds conversations in your documentation and catalog, recommends relevant offerings, and captures leads 24/7.
+          Vovrik AI grounds conversations in your documentation and catalog, recommends relevant offerings, and captures leads 24/7.
         </p>
       </div>
     </div>
