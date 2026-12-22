@@ -8,6 +8,8 @@ export function useOverviewQuery() {
   return useQuery<any>({
     queryKey: dashboardKeys.overview,
     queryFn: () => fetchApi("/admin/overview").catch(() => ({})),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

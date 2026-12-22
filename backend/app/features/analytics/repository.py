@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
@@ -53,12 +53,27 @@ class AnalyticsRepository:
         ).where(UsageRecord.tenant_id == tenant_id)
         total_tokens = (await self.session.execute(token_query)).scalar_one() or 0
 
-        # Conversation resolution
+        # Conversation resolution & 7-day trend
+        now = datetime.now(UTC)
+        seven_days_ago = now - timedelta(days=7)
+        fourteen_days_ago = now - timedelta(days=14)
+
         total_convs = await _count(Conversation, Conversation.channel != "internal")
         closed_convs = await _count(
             Conversation,
             Conversation.channel != "internal",
             Conversation.closed_at.is_not(None),
+        )
+        conversations_last_7d = await _count(
+            Conversation,
+            Conversation.channel != "internal",
+            Conversation.created_at >= seven_days_ago,
+        )
+        conversations_prev_7d = await _count(
+            Conversation,
+            Conversation.channel != "internal",
+            Conversation.created_at >= fourteen_days_ago,
+            Conversation.created_at < seven_days_ago,
         )
         resolution_rate = (
             f"{round((closed_convs / total_convs * 100), 1)}%" if total_convs > 0 else "0%"
@@ -66,6 +81,8 @@ class AnalyticsRepository:
 
         return {
             "conversations": total_convs,
+            "conversations_last_7d": conversations_last_7d,
+            "conversations_prev_7d": conversations_prev_7d,
             "closed_conversations": closed_convs,
             "resolution_rate": resolution_rate,
             "messages": await _count(Message),

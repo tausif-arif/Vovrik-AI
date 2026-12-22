@@ -1,5 +1,5 @@
 export function generateEmbedSnippet(origin?: string): string {
-  const host = origin || (typeof window !== "undefined" ? window.location.origin : "https://aqvyn.com");
+  const host = origin || (typeof window !== "undefined" ? window.location.origin : "https://vovrik.com");
   return `<script src="${host}/widget.js" data-agent-id="live" async></script>`;
 }
 

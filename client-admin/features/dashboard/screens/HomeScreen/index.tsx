@@ -12,15 +12,26 @@ export function HomeScreen() {
     conversations,
     gaps,
     navigateTo,
+    isCheckingSetup,
   } = useHomeScreen();
+
+  if (isCheckingSetup) {
+    return (
+      <div className="min-h-full bg-canvas-soft flex items-center justify-center p-8">
+        <span className="text-xs text-mute">Loading workspace…</span>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-full bg-canvas-soft text-ink font-sans">
-      <OverviewHeader onTestAgent={() => navigateTo("/dashboard/playground")} />
+      <OverviewHeader />
 
       <div className="max-w-5xl mx-auto p-6 md:p-8 space-y-6">
         <KpiGrid
           conversations={stats.totalConversations}
+          conversationsLast7d={stats.conversationsLast7d}
+          conversationsPrev7d={stats.conversationsPrev7d}
           resolutionRate={stats.resolutionRate}
           leads={stats.leadsCaptured}
           offerings={stats.totalOfferings}

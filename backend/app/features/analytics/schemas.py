@@ -19,6 +19,8 @@ class OverviewMetricsResponse(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     conversations: int = 0
+    conversations_last_7d: int = 0
+    conversations_prev_7d: int = 0
     closed_conversations: int = 0
     resolution_rate: str = "0%"
     messages: int = 0
