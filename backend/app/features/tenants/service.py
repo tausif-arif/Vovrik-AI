@@ -312,10 +312,11 @@ class TenantService:
             )
 
         incoming_source = (payload.source_url or payload.website_url or "").strip()
+        existing_valid = str(existing_settings.get("source_url") or "").strip()
         resolved_source_url = (
             incoming_source
             if incoming_source.startswith(("http://", "https://"))
-            else (existing_settings.get("source_url") or incoming_source or None)
+            else (existing_valid if existing_valid.startswith(("http://", "https://")) else None)
         )
         merged_settings = {
             **existing_settings,
@@ -456,14 +457,21 @@ class TenantService:
         elif isinstance(payload.knowledge_text, dict):
             knowledge_str = json.dumps(payload.knowledge_text, indent=2).strip()
 
+        raw_doc_ref = (payload.source_ref or payload.source_url or payload.website_url or "").strip()
+        is_http_doc = raw_doc_ref.startswith(("http://", "https://"))
+        doc_title = (
+            f"Website Knowledge ({business_name})"
+            if is_http_doc
+            else (raw_doc_ref or f"Document Knowledge ({business_name})")
+        )
         if knowledge_str and len(knowledge_str) >= 20:
             doc, created = await ingest_service.ingest_document(
                 self.session,
                 tenant_id,
-                title=f"Website Knowledge ({business_name})",
+                title=doc_title[:512],
                 text=knowledge_str,
-                source_type="url" if payload.source_url else "manual",
-                source_ref=str(payload.source_url) if payload.source_url else None,
+                source_type="url" if is_http_doc else ("pdf" if raw_doc_ref.lower().endswith(".pdf") else "manual"),
+                source_ref=raw_doc_ref or None,
             )
             if created and request is not None:
                 try:

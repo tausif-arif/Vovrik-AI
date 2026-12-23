@@ -53,7 +53,7 @@ class Intent(BaseModel):
         default=None,
         description=(
             "Clean, typo-corrected, context-resolved search query for knowledge/catalog retrieval "
-            "(e.g. 'i want refgistrtion' after discussing Marathon -> 'Golden Pagoda Marathon 2027 registration fees link')."
+            "resolved with the active topic from conversation history."
         ),
     )
     # Resolved slot values extracted from this message.

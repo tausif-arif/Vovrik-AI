@@ -13,11 +13,15 @@ export function MobileHeader({ tenantName, onOpenPlayground }: MobileHeaderProps
     <header className="md:hidden flex items-center justify-between bg-canvas px-4 py-3 border-b border-hairline shrink-0 z-30">
       <div className="flex items-center gap-2.5">
         <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary text-on-primary font-bold text-xs">
-          {tenantName.substring(0, 2).toUpperCase()}
+          {tenantName ? tenantName.substring(0, 2).toUpperCase() : "·"}
         </div>
         <div>
           <div className="flex items-center gap-1.5">
-            <span className="text-sm font-bold text-ink leading-none">{tenantName}</span>
+            {tenantName ? (
+              <span className="text-sm font-bold text-ink leading-none">{tenantName}</span>
+            ) : (
+              <span className="h-3.5 w-20 rounded-sm bg-canvas-soft-2 animate-pulse" />
+            )}
             <span className="flex h-2 w-2 rounded-full bg-success" />
           </div>
           <span className="text-[10px] text-mute font-medium leading-none">Autonomous Agent</span>

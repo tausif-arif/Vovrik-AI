@@ -80,6 +80,7 @@ class OnboardingActivateRequest(BaseModel):
     actions: list[Any] = Field(default_factory=list)
     knowledge_text: Any = ""
     source_url: str | None = None
+    source_ref: str | None = None
 
 
 class OnboardingActivateResponse(BaseModel):

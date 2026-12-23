@@ -35,6 +35,10 @@ Each workspace is bound to a single business domain or knowledge corpus. Vovrik 
 
 ## Architecture
 
+<p align="center">
+  <img src="./client-admin/public/images/vovrik-architecture.png" alt="Vovrik AI Multi-Tenant System Architecture" width="100%" />
+</p>
+
 ```mermaid
 flowchart LR
   Visitor["Website Visitor / WhatsApp"] --> Widget["widget.js / Webhook"]

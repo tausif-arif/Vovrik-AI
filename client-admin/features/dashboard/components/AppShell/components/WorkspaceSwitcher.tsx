@@ -30,11 +30,15 @@ export function WorkspaceSwitcher({
       >
         <div className="flex items-center gap-2.5 truncate">
           <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary text-on-primary font-bold text-xs shrink-0">
-            {currentTenantName.substring(0, 2).toUpperCase()}
+            {currentTenantName ? currentTenantName.substring(0, 2).toUpperCase() : "·"}
           </div>
           <div className="truncate">
             <div className="flex items-center gap-1.5">
-              <span className="text-sm font-bold text-ink leading-none truncate">{currentTenantName}</span>
+              {currentTenantName ? (
+                <span className="text-sm font-bold text-ink leading-none truncate">{currentTenantName}</span>
+              ) : (
+                <span className="h-3.5 w-24 rounded-sm bg-canvas-soft-2 animate-pulse" />
+              )}
               <span className="flex h-1.5 w-1.5 rounded-full bg-success shrink-0" />
             </div>
             <p className="mt-1 text-xs text-mute font-medium leading-none">AI Agent Workspace</p>

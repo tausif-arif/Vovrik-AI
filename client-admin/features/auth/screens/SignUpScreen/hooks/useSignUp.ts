@@ -1,11 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSignupForm } from "../../../hooks/useAuthForms";
 
 export function useSignUp() {
-  const router = useRouter();
   const {
     requestOtp,
     verifyOtp,
@@ -47,10 +45,7 @@ export function useSignUp() {
       });
       return;
     }
-    const ok = await verifyOtp(otpEmail, otpCode);
-    if (ok) {
-      router.push("/dashboard/home");
-    }
+    await verifyOtp(otpEmail, otpCode);
   };
 
   const handleResend = async () => {

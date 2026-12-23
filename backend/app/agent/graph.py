@@ -30,6 +30,13 @@ from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph, START, END
 
+from app.agent.guardrails import (
+    check_input_guardrail,
+    current_date_context,
+    enforce_output_guardrails,
+    normalize_relative_date_slots,
+    valid_http_url,
+)
 from app.agent.state import AgentState, UserUnderstanding, Intent, MemorySummary
 from app.agent.task_flows import (
     get_task_flows,
@@ -161,6 +168,19 @@ async def understand_node(state: AgentState, config: RunnableConfig) -> dict:
     last_question = state.get("last_question") or ""
     last_slot_asked = state.get("last_slot_asked") or ""
     last_user_msg = _last_human_text(state)
+    if check_input_guardrail(last_user_msg):
+        return {
+            "understanding": UserUnderstanding(
+                intent=Intent(primary_intent="off_topic"),
+                needs_tools=False,
+            ),
+            "memory": state.get("memory") or MemorySummary(),
+            "active_task": None,
+            "slot_state": {},
+            "trace_meta": dict(state.get("trace_meta") or {}),
+            "steps_this_turn": state.get("steps_this_turn", 0) + 1,
+        }
+
     history = _history_text(state)
 
     # Build a summary of what slots are already filled so the model doesn't re-ask
@@ -197,11 +217,13 @@ async def understand_node(state: AgentState, config: RunnableConfig) -> dict:
         )
 
     schema_json = json.dumps(UserUnderstanding.model_json_schema(), indent=2)
+    today_date, date_context = current_date_context(tenant_config.get("timezone"))
 
     system_prompt = f"""\
 You are the UNDERSTAND module for {business_name}.
 Your job: parse the user's latest message given the conversation context, and return structured JSON.
 
+{date_context}
 {task_context}{slot_summary}{page_hint}{flows_hint}
 
 CONVERSATION HISTORY (most recent last):
@@ -218,8 +240,8 @@ CRITICAL RULES:
 2. Use intent.primary_intent = "task_trigger" ONLY if the user clearly triggers one of the Configured task flows listed above:
    - intent.triggered_task = the exact matching task id from Configured task flows
    - needs_tools = false
-   If no Configured task flow matches (for example "Register now", "i want registration", "how to book"):
-   - Do NOT invent a task_trigger. Use intent.primary_intent = "ask_knowledge" with needs_tools = true, and set intent.search_query to a clean, typo-corrected, context-resolved search query (including the active item/topic from conversation history, e.g. "Golden Pagoda Marathon 2027 registration link fees categories").
+   If no Configured task flow matches (for example "book now", "i want to order", "how to register"):
+   - Do NOT invent a task_trigger. Use intent.primary_intent = "ask_knowledge" with needs_tools = true, and set intent.search_query to a clean, typo-corrected, context-resolved search query (including the active item/topic from conversation history).
 
 3. Use intent.primary_intent = "capture_lead" ONLY if the user provides actual contact details (a phone number or email address, optionally with name/interest) asking to be contacted:
    - intent.primary_intent = "capture_lead"
@@ -231,7 +253,7 @@ CRITICAL RULES:
    - intent.refinement_instruction = their instruction in plain English
    - needs_tools = false
 
-5. Always fix typos and resolve context in intent.search_query when needs_tools = true (e.g. "i want refgistrtion" -> "<topic from history> registration fees link").
+5. Always fix typos and resolve context in intent.search_query when needs_tools = true (e.g. resolving pronouns or typos to the specific product, service, or policy from history).
 
 6. missing_info MUST contain AT MOST ONE item — the single most critical gap.
    NEVER put external form-only fields (such as age, gender, date of birth, payment details, or ID numbers) into missing_info.
@@ -280,8 +302,11 @@ Return ONLY valid JSON, no prose.
     new_slot_state = dict(slot_state)
 
     if response.intent.slot_values:
-        new_slot_state.update(response.intent.slot_values)
-        memory.extracted_slots.update(response.intent.slot_values)
+        normalized_slots = normalize_relative_date_slots(
+            last_user_msg, response.intent.slot_values, today_date
+        )
+        new_slot_state.update(normalized_slots)
+        memory.extracted_slots.update(normalized_slots)
 
     # Clear stale active_task if it does not exist in configured flows
     new_active_task = active_task if (active_task and active_task in available_flows) else None
@@ -336,21 +361,34 @@ async def retrieve_node(state: AgentState, config: RunnableConfig) -> dict:
         return {"tool_results": []}
 
     intent = understanding.intent.primary_intent
+    slot_state = state.get("slot_state") or {}
+    active_task = state.get("active_task")
+    tenant_config = state.get("tenant_config", {})
 
-    # These intents never need retrieval
-    if intent in ("slot_fill", "task_trigger", "greet", "off_topic", "refine"):
+    # Allow context retrieval right when a non-itinerary task completes (e.g. clinic/booking info)
+    completed_info_task = False
+    if intent in ("slot_fill", "task_trigger") and active_task:
+        task_def = get_task_flows(tenant_config).get(active_task, {})
+        if (
+            task_def.get("result_type") != "itinerary"
+            and next_missing_slot(active_task, slot_state, tenant_config) is None
+        ):
+            completed_info_task = True
+
+    if intent in ("greet", "off_topic", "refine") or (
+        intent in ("slot_fill", "task_trigger") and not completed_info_task
+    ):
         return {"tool_results": [], "steps_this_turn": state.get("steps_this_turn", 0) + 1}
 
-    if not understanding.needs_tools:
+    if not understanding.needs_tools and not completed_info_task:
         return {"tool_results": [], "steps_this_turn": state.get("steps_this_turn", 0) + 1}
 
     results = []
-    slot_state = state.get("slot_state") or {}
-    active_task = state.get("active_task")
     last_msg = _last_human_text(state)
 
     raw_search_q = (understanding.intent.search_query or "").strip() if understanding.intent else ""
-    base_q = raw_search_q or last_msg
+    slot_terms = " ".join(str(v) for v in slot_state.values() if v)
+    base_q = raw_search_q or (slot_terms if completed_info_task else last_msg) or last_msg
 
     # Clean query from conversational fluff
     clean_query = re.sub(
@@ -386,7 +424,7 @@ async def retrieve_node(state: AgentState, config: RunnableConfig) -> dict:
         })
         results.append({"tool": "capture_lead", "result": res_lead})
 
-    elif intent in ("search_catalog", "ask_knowledge"):
+    elif intent in ("search_catalog", "ask_knowledge") or completed_info_task:
         # 1. Search Catalog
         t0 = time.perf_counter()
         res_cat = await search_catalog(
@@ -568,6 +606,13 @@ async def respond_node(state: AgentState, config: RunnableConfig) -> dict:
     tool_results = state.get("tool_results", [])
     contact_actions = state.get("contact_actions", [])
 
+    guard_reply = check_input_guardrail(_last_human_text(state))
+    if guard_reply:
+        return {
+            "blocks": [{"type": "text", "content": guard_reply}],
+            "final_response": guard_reply,
+        }
+
     # ── Path 1: fallback-only (zero results, honesty required) ─────────────
     if skip:
         blocks = [
@@ -684,16 +729,26 @@ Format your response as JSON with this structure:
 If you do not have enough catalog items for all days, suggest contacting us for more options. NEVER invent item names or IDs not in the list.
 """
         else:
-            # Universal for ANY business in the world (e-commerce, clinic, SaaS, manufacturing, services)
+            honesty_note = (
+                "A lead/callback was saved to the database (see LEAD CAPTURED)."
+                if lead_captured
+                else (
+                    "NO booking, appointment, or lead has been saved yet. "
+                    "NEVER say you 'noted' or 'confirmed' the request or that our team 'will confirm/reach out'. "
+                    "Answer using the matching doctors/services, prices, booking URL, or phone from KNOWLEDGE/CATALOG ITEMS, "
+                    "and optionally mention they can share their phone/email if they want a callback."
+                )
+            )
             task_instruction = f"""
-The user has completed their request for '{task_name}'.
-Information collected from the user:
+The visitor provided details for '{task_name}':
 {slots_collected}
+{honesty_note}
 
 Format your response as JSON:
 {{
-  "prose": "A natural, helpful response confirming their request for {task_name}, summarizing the details they provided, and explaining what happens next.",
-  "chips": {json.dumps(refinement_chips or ["Contact team", "Ask another question"])}
+  "prose": "Helpful, grounded answer (2-3 sentences) sharing matching options, pricing, and how to book from context.",
+  "offerings": ["<matching exact catalog item id if any>"],
+  "chips": {json.dumps(refinement_chips or ["Hours & contact", "Ask another question"])}
 }}
 """
     elif lead_captured:
@@ -735,8 +790,14 @@ Return your answer as JSON:
         if page_parts:
             page_note = "\nVisitor current page: " + ", ".join(page_parts)
 
-    source_url = str(tenant_config.get("source_url") or "").strip()
+    _, date_context = current_date_context(tenant_config.get("timezone"))
+    source_url = valid_http_url(tenant_config.get("source_url"))
     website_note = f"\nOfficial website URL: {source_url}" if source_url else ""
+    url_hint = (
+        f"the exact URL from KNOWLEDGE or Official website URL ({source_url})"
+        if source_url
+        else "the exact URL, phone, or WhatsApp contact from KNOWLEDGE if present"
+    )
 
     sys_prompt = f"""\
 You are {persona_name} — the AI guide for {tenant_config.get('business_name', 'this business')}.
@@ -744,21 +805,23 @@ You are {persona_name} — the AI guide for {tenant_config.get('business_name', 
 
 CAPABILITIES:
 - You ONLY answer questions from the context below and (when the user explicitly shares a phone or email to be contacted) save a callback inquiry via capture_lead.
-- You CANNOT submit online registrations, complete sign-ups, process payments, or modify external bookings/databases.
+- You CANNOT submit online forms, book external appointments directly, process payments, or modify external databases unless a configured task completed above.
 
 RULES:
-- NEVER invent facts, prices, distances, phone numbers, URLs, or item names not explicitly present in the context below.
-- NEVER claim that a registration, booking, order, or request has been "noted", "received", "confirmed", or "submitted", or that our team will "reach out/contact shortly", UNLESS `LEAD CAPTURED:` appears in the context below OR all required slots of a configured task just completed above.
-- NEVER ask the user to type personal registration-form fields (such as age, gender, date of birth, address, ID numbers, t-shirt size, or payment info), and NEVER say you are completing or finishing their registration inside chat.
-- If the user asks how to register, book, or sign up (and `LEAD CAPTURED:` is NOT in context):
-  * Clearly explain in 1 sentence that registration happens on the official website (not inside chat), and include the exact registration URL from KNOWLEDGE if present, or otherwise include the Official website URL ({source_url or "on the website"}) directly in prose so the visitor can click it.
+- NEVER invent facts, prices, phone numbers, URLs, or item names not explicitly present in the context below.
+- NEVER mention internal uploaded filenames (like `.pdf`, `.docx`, or `.csv` names) as website links or portals.
+- NEVER claim that an appointment, registration, booking, or order has been "noted", "received", "confirmed", or "submitted", or that our team will "reach out/contact shortly", UNLESS `LEAD CAPTURED:` appears in the context below OR all required slots of a configured task just completed above.
+- NEVER ask the user to type personal form-only fields (such as age, gender, date of birth, address, ID numbers, or payment info), and NEVER say you are completing their booking inside chat.
+- If the user asks how to book, register, schedule, or order (and `LEAD CAPTURED:` is NOT in context):
+  * Clearly explain in 1 sentence how they can complete it using {url_hint}.
   * Only offer to save a callback if you mention they can share their name and phone/email — keep it brief and optional.
-- Keep "chips" to 2-3 short follow-up questions (<= 4 words) that can actually be answered from KNOWLEDGE / CATALOG ITEMS (e.g. "Race categories", "Event date & venue", "Organizer contact"). NEVER invent action/navigation chips like "Registration portal", "Share contact info", or "Back to marathon".
-- Only quote a price or fee if a number/currency actually appears in context; otherwise omit pricing completely (never force "Price on request" on events, portals, or informational items).
+- Keep "chips" to 2-3 short follow-up questions (<= 4 words) that can actually be answered from KNOWLEDGE / CATALOG ITEMS. NEVER invent fake action/navigation chips like "Registration portal" or "Share contact info".
+- Only quote a price or fee if a number/currency actually appears in context; otherwise omit pricing completely (never force "Price on request" on unpriced items).
 - Be warm, concise, and conversational.
 - Do NOT re-greet (no "Namaste", "Hello" at the start).
 - Match the user's register (formal/casual).
 - Ask AT MOST ONE question. If asking, make it the very last sentence.
+{date_context}
 {website_note}
 {page_note}
 {slot_summary}
@@ -819,6 +882,16 @@ RULES:
                 configured = _valid_contact_actions(tenant_config)
                 if configured:
                     contact_actions = configured
+
+    raw = enforce_output_guardrails(
+        raw,
+        source_url=source_url,
+        context_parts=context_parts,
+        catalog_items=catalog_items,
+        contact_actions=contact_actions,
+        lead_captured=lead_captured,
+        task_completed=task_completed,
+    )
 
     # Convert LLM JSON output to rich blocks
     blocks = _json_to_blocks(raw, catalog_items, contact_actions, active_task)

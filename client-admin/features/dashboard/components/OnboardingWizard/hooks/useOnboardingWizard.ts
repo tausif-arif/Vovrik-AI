@@ -14,6 +14,7 @@ export function useOnboardingWizard() {
   const [inputMethod, setInputMethod] = useState<"url" | "upload">("url");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isCrawling, setIsCrawling] = useState(false);
   const [isActivating, setIsActivating] = useState(false);
 
@@ -67,7 +68,8 @@ export function useOnboardingWizard() {
   }, [greeting]);
 
   const handleAnalyze = async () => {
-    if (!url && !file) return;
+    if (inputMethod === "url" && !url.trim()) return;
+    if (inputMethod === "upload" && !file) return;
     setIsCrawling(true);
     setCurrentStep(2);
 
@@ -193,7 +195,8 @@ export function useOnboardingWizard() {
         required_information: requiredInformation || {},
         actions: actions || [],
         knowledge_text: knowledgeText,
-        source_url: url || (file ? file.name : "upload"),
+        source_url: url.trim().startsWith("http") ? url.trim() : undefined,
+        source_ref: url.trim().startsWith("http") ? url.trim() : (file ? file.name : undefined),
       };
 
       const res = await fetchApi("/admin/onboarding/activate", {
@@ -238,6 +241,29 @@ export function useOnboardingWizard() {
     }, 500);
   };
 
+  const handleFileDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDraggingFile) setIsDraggingFile(true);
+  };
+
+  const handleFileDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDraggingFile(false);
+  };
+
+  const handleFileDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingFile(false);
+    const dropped = e.dataTransfer?.files?.[0];
+    if (dropped) {
+      setFile(dropped);
+    }
+  };
+
   const handleCopySnippet = (snippet: string) => {
     navigator.clipboard.writeText(snippet);
     setCopiedSnippet(true);
@@ -254,6 +280,10 @@ export function useOnboardingWizard() {
     setUrl,
     file,
     setFile,
+    isDraggingFile,
+    handleFileDragOver,
+    handleFileDragLeave,
+    handleFileDrop,
     isCrawling,
     isActivating,
     businessName,

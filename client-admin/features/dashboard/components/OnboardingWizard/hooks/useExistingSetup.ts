@@ -92,8 +92,7 @@ export function useExistingSetup(target: ExistingSetupTarget) {
         const hasData =
           Boolean(savedSourceUrl) ||
           catalog.length > 0 ||
-          docs.length > 0 ||
-          Boolean(settings.business_name);
+          docs.length > 0;
 
         if (!hasData) return;
 

@@ -34,6 +34,10 @@ export default function OnboardingWizard() {
             setUrl={w.setUrl}
             file={w.file}
             setFile={w.setFile}
+            isDraggingFile={w.isDraggingFile}
+            onDragOver={w.handleFileDragOver}
+            onDragLeave={w.handleFileDragLeave}
+            onDrop={w.handleFileDrop}
             lockedDomain={w.lockedDomain}
             hasPreviousSetup={w.hasPreviousSetup}
             onAnalyze={w.handleAnalyze}
